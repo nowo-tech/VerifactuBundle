@@ -11,6 +11,7 @@ use DOMElement;
 use InvalidArgumentException;
 use LogicException;
 use Nowo\VerifactuBundle\Client\AeatSubmissionClientInterface;
+use Nowo\VerifactuBundle\Client\IssuerCertificateCheckInterface;
 use Nowo\VerifactuBundle\Clock\GenerationTimestamp;
 use Nowo\VerifactuBundle\Event\AfterAeatSubmissionEvent;
 use Nowo\VerifactuBundle\Event\AfterBillingRecordGeneratedEvent;
@@ -156,10 +157,11 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         $this->eventDispatcher->dispatch($beforeEvent, VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION);
         $record = $beforeEvent->getRecord();
 
-        // With an issuer registry, the profile of the NIF the record carries now (a listener may have replaced it).
-        $profile = $this->issuerProfile($record->issuerNif);
-        if ($this->issuerRegistry instanceof IssuerRegistryInterface && !$profile instanceof IssuerProfile) {
-            return ['record' => $record, 'errors' => $this->validator->unregisteredIssuerErrors()];
+        // With an issuer registry, the profile of the NIF the record carries now (a listener may have replaced it): its
+        // name is applied after the listeners, never the name of the issuer the record had before (ZFS-M1).
+        [$record, $profile, $profileErrors] = $this->applyProfile($record);
+        if ($profileErrors !== []) {
+            return ['record' => $record, 'errors' => $profileErrors];
         }
         $software = $this->softwareFor($software, $profile);
 
@@ -172,6 +174,11 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         $errors      = $this->validator->validate($stampInLock ? $this->copy($record, generatedAt: GenerationTimestamp::now($this->clock)) : $record);
         if ($errors !== []) {
             return ['record' => $record, 'errors' => $errors];
+        }
+        // With a registry, a record that will be sent has its certificate checked before it is chained: a wrong
+        // certificate (IssuerCertificateMismatchException) leaves the head where it was (ZFS-L4).
+        if ($submitToAeat && $profile instanceof IssuerProfile && $this->submissionClient instanceof IssuerCertificateCheckInterface) {
+            $this->submissionClient->assertIssuerCertificate($record->issuerNif);
         }
 
         // The lock passes the head it read with its locking read; a repository that passes nothing gets getLastState().
@@ -286,9 +293,9 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
             }
             $beforeEvent = new BeforeBillingRecordGenerationEvent($record);
             $this->eventDispatcher->dispatch($beforeEvent, VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION);
-            $record = $beforeEvent->getRecord();
-            if ($this->issuerRegistry instanceof IssuerRegistryInterface && !$this->issuerProfile($record->issuerNif) instanceof IssuerProfile) {
-                $errors[$index] = $this->validator->unregisteredIssuerErrors();
+            [$record, , $profileErrors] = $this->applyProfile($beforeEvent->getRecord());
+            if ($profileErrors !== []) {
+                $errors[$index] = $profileErrors;
 
                 continue;
             }
@@ -692,12 +699,10 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
             $record = $this->copy($record, issuerNif: $issuer->nif);
         }
         if ($this->issuerRegistry instanceof IssuerRegistryInterface) {
-            $profile = $this->issuerProfile($record->issuerNif);
-            if (!$profile instanceof IssuerProfile) {
+            // Refused early when unregistered; the name is applied after the BEFORE_BILLING_RECORD_GENERATION listeners
+            // (applyProfile()), so a listener that changes the NIF never keeps the previous issuer's name.
+            if (!$this->issuerProfile($record->issuerNif) instanceof IssuerProfile) {
                 return [$record, $this->validator->unregisteredIssuerErrors()];
-            }
-            if ($record->issuerName === null && $profile->name !== '') {
-                $record = $this->copy($record, issuerName: $profile->name);
             }
         } elseif ($record->issuerName === null && $issuer->name !== '') {
             $record = $this->copy($record, issuerName: $issuer->name);
@@ -709,6 +714,39 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         }
 
         return [$record, []];
+    }
+
+    /**
+     * With an issuer registry (after the BEFORE_BILLING_RECORD_GENERATION listeners): the record with its NIF trimmed and
+     * upper-cased (ZFS-I1; only with a registry, so single-issuer records keep their bytes), the profile of that NIF and
+     * the profile's name. A record without a name takes the profile's; a record whose name differs from a profile that
+     * has one is refused (validation.issuer_name.profile_mismatch), never guessed. Without a registry: unchanged, no
+     * profile.
+     *
+     * @return array{BillingRecord, ?IssuerProfile, list<string>}
+     */
+    private function applyProfile(BillingRecord $record): array
+    {
+        if (!$this->issuerRegistry instanceof IssuerRegistryInterface) {
+            return [$record, null, []];
+        }
+        $nif = strtoupper(trim($record->issuerNif));
+        if ($nif !== $record->issuerNif) {
+            $record = $this->copy($record, issuerNif: $nif);
+        }
+        $profile = $this->issuerProfile($nif);
+        if (!$profile instanceof IssuerProfile) {
+            return [$record, null, $this->validator->unregisteredIssuerErrors()];
+        }
+        $name = trim($profile->name);
+        if ($record->issuerName === null) {
+            return [$name === '' ? $record : $this->copy($record, issuerName: $name), $profile, []];
+        }
+        if ($name !== '' && trim($record->issuerName) !== $name) {
+            return [$record, $profile, $this->validator->issuerNameMismatchErrors()];
+        }
+
+        return [$record, $profile, []];
     }
 
     /**

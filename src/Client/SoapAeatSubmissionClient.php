@@ -32,7 +32,7 @@ use const ENT_XML1;
  * @copyright 2026 Nowo.tech
  */
 #[AsAlias(id: self::SERVICE_NAME, public: true)]
-final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, BatchAeatSubmissionClientInterface
+final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, BatchAeatSubmissionClientInterface, IssuerCertificateCheckInterface
 {
     public const SERVICE_NAME = 'nowo_verifactu.client.soap_aeat_submission';
 
@@ -80,7 +80,7 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         $certificate = $this->certificateFor($record->issuerNif, $profile);
         // A chained record goes to the environment it was chained for; otherwise the issuer's, or the current one.
         $environment = $record->environment ?? $this->fallbackEnvironment($profile);
-        $payload     = $this->envelopeBuilder->buildSubmissionEnvelope($record, $this->issuerConfigFor($profile));
+        $payload     = $this->envelopeBuilder->buildSubmissionEnvelope($record, $this->issuerConfigFor($profile), $profile?->name);
         $endpoint    = $this->endpointResolver->resolve($this->mode, $environment, $this->certificateType);
         $response    = $this->transmit($certificate, $endpoint, $payload);
 
@@ -136,7 +136,7 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         }
 
         $certificate = $this->certificateFor($records[0]->issuerNif, $profile);
-        $payload     = $this->envelopeBuilder->buildBatchEnvelope($records, $this->issuerConfigFor($profile));
+        $payload     = $this->envelopeBuilder->buildBatchEnvelope($records, $this->issuerConfigFor($profile), $profile?->name);
         $endpoint    = $this->endpointResolver->resolve($this->mode, $environment, $this->certificateType);
         if ($beforeTransmit !== null) {
             // The request is built and about to leave: from here on it counts as an attempt (it may reach the AEAT).
@@ -148,6 +148,18 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         }
 
         return $this->responseParser->parse($response['body'], $response['status_code'], $endpoint);
+    }
+
+    /**
+     * Checks, without sending anything, that the issuer is registered and that its certificate identifies it (with an
+     * issuer registry; nothing to check without one).
+     */
+    public function assertIssuerCertificate(string $issuerNif): void
+    {
+        $profile = $this->profileFor($issuerNif);
+        if ($profile instanceof IssuerProfile) {
+            $this->certificateFor($issuerNif, $profile);
+        }
     }
 
     /**

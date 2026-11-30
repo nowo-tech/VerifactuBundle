@@ -66,7 +66,7 @@ final class RecipientRedactionCanaryTest extends TestCase
     public function testSingleSubmissionAnswerIsRedacted(): void
     {
         $echo   = 'Codigo[1104]. NIF: ' . self::CANARY_NIF . '. NOMBRE_RAZON: ' . self::CANARY_NAME;
-        $client = new RecordingAeatSubmissionClient(new ArrayObject(), ['success' => false, 'errors' => [$echo], 'raw_response' => '<f>' . htmlspecialchars($echo, ENT_XML1) . '</f>']);
+        $client = new RecordingAeatSubmissionClient(new ArrayObject(), ['success' => false, 'errors' => [$echo], 'raw_response' => '<env:Fault><faultstring>' . htmlspecialchars($echo, ENT_XML1) . '</faultstring></env:Fault>']);
         $result = MultiIssuerFixtures::processor(new InMemoryHashChainRepository(), client: $client, dispatcher: $this->dispatcher, logger: $this->logger)
             ->process($this->record('C-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF)), submitToAeat: true);
 
@@ -96,7 +96,7 @@ final class RecipientRedactionCanaryTest extends TestCase
             static fn (array $records): AeatBatchResponse => new AeatBatchResponse(AeatBatchResponse::ENVIO_PARTIALLY_CORRECT, [
                 ScriptedBatchClient::line($records[0], RecordSubmissionStatus::Rejected, 1104, 'NIF ' . self::CANARY_NIF . ' de ' . mb_strtoupper(self::CANARY_NAME)),
                 ScriptedBatchClient::line($records[1], RecordSubmissionStatus::Accepted),
-            ], 'CSV-1', 0, rawResponse: '<x>' . self::CANARY_NIF . '</x>'),
+            ], 'CSV-1', 0, rawResponse: '<tikR:DescripcionErrorRegistro>NIF ' . self::CANARY_NIF . '</tikR:DescripcionErrorRegistro>'),
         );
         $result = $this->submitter($store, $client, $heads)->submitPending(TwoIssuerRegistry::ISSUER_A);
 
@@ -158,6 +158,40 @@ final class RecipientRedactionCanaryTest extends TestCase
     private function storedErrors(InMemoryBillingRecordStore $store): array
     {
         return array_map(static fn ($stored): ?string => $stored->submissionError, iterator_to_array($store->findByIssuer(TwoIssuerRegistry::ISSUER_A), false));
+    }
+
+    public function testEchoVariantsAreRedacted(): void
+    {
+        $redactor = new RecipientRedactor();
+        $name     = "Canary O'Brien Zx81 & Söhne Élan";
+        $record   = $this->record('V-1', Recipient::withNif($name, self::CANARY_NIF));
+
+        foreach ([
+            'collapsed whitespace' => "Canary  O'Brien\tZx81 &   Söhne Élan",
+            'removed whitespace'   => "CanaryO'BrienZx81&SöhneÉlan",
+            'references'           => 'Canary O&#39;Brien Zx81 &amp; S&#246;hne &#201;lan',
+            'stripped accents'     => "CANARY O'BRIEN ZX81 & SOHNE ELAN",
+            'typographic quote'    => 'Canary O’Brien Zx81 & Söhne Élan',
+            'truncated'            => "Canary O'Brien Zx81 & Sö",
+        ] as $case => $echo) {
+            $redacted = $redactor->redact('Destinatario: ' . $echo . '.', [$record]);
+            self::assertStringStartsWith('Destinatario: [redacted]', $redacted, $case);
+            self::assertStringNotContainsStringIgnoringCase('Brien', $redacted, $case);
+        }
+        // A short, unrelated prefix is not a truncated echo.
+        self::assertSame('Canary only', $redactor->redact('Canary only', [$record]));
+    }
+
+    public function testRawBodiesChangeOnlyInsideFreeTextElements(): void
+    {
+        $redactor = new RecipientRedactor();
+        // A recipient named like an AEAT token: the status must survive (ZFS-I3).
+        $record = $this->record('W-1', Recipient::withNif('Correcto', self::CANARY_NIF));
+        $body   = '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><tikR:DescripcionErrorRegistro>Destinatario Correcto &amp; NIF ' . self::CANARY_NIF . '</tikR:DescripcionErrorRegistro><faultstring a="1">ok</faultstring>';
+
+        self::assertSame('<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><tikR:DescripcionErrorRegistro>Destinatario [redacted] &amp; NIF [redacted]</tikR:DescripcionErrorRegistro><faultstring a="1">ok</faultstring>', $redactor->redactRaw($body, [$record]));
+        self::assertSame('<x>' . self::CANARY_NIF . '</x>', $redactor->redactRaw('<x>' . self::CANARY_NIF . '</x>', [$record]));
+        self::assertSame('', $redactor->redactRaw('', [$record]));
     }
 
     public function testRedactorKeepsShortValuesAndTextWithoutRecipients(): void

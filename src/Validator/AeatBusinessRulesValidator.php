@@ -169,6 +169,17 @@ final class AeatBusinessRulesValidator
     }
 
     /**
+     * The error returned when a record names its issuer differently from the issuer registry's profile of its NIF
+     * (1.11, ZFS-M1).
+     *
+     * @return list<string>
+     */
+    public function issuerNameMismatchErrors(): array
+    {
+        return [$this->translator->trans('validation.issuer_name.profile_mismatch', [], 'NowoVerifactuBundle')];
+    }
+
+    /**
      * Rules on recipients, rectification, operation date and tax lines (validations v1.2.2, §3.1.3).
      *
      * @return list<string> translation keys

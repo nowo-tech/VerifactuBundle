@@ -9,10 +9,13 @@ use Throwable;
 /**
  * Marks a bundle exception after which the host's WHOLE unit of work may be retried automatically (1.11).
  *
- * Guarantee: when it is thrown, nothing of the unit committed (the database rolled the host's transaction back, or it
- * is aborted and must be rolled back) and nothing was sent to the AEAT. A retry policy that rolls back (when
- * `$connection->isTransactionActive()`), then runs the unit again from its beginning (transaction, the host's own writes,
- * process()), chains the record once. Retry the unit, never process() alone.
+ * Guarantee, per process() call (ZFS-L2): the call that throws it sent nothing to the AEAT, and nothing of the host's
+ * transaction can commit (the database rolled it back, or it is aborted and must be rolled back). It says nothing about
+ * EARLIER calls of the same unit: a unit that already ran `process(..., submitToAeat: true)` has sent that record, and
+ * replaying the unit sends it again. A unit is therefore replay-safe only when none of its process() calls uses
+ * `submitToAeat: true` (chain in the unit, send afterwards with the batch submitter). Then a retry policy that rolls
+ * back (when `$connection->isTransactionActive()`) and runs the unit again from its beginning (transaction, the host's
+ * own writes, process()) chains each record once. Retry the unit, never process() alone.
  *
  * Implemented by ChainTransactionLostException. Never by SubmittedRecordNotCommittedException (the AEAT holds the
  * record: a retry would send a second one). doctrine/dbal is not a hard dependency of the bundle, so this is the

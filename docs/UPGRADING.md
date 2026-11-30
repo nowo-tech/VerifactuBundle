@@ -56,7 +56,8 @@ the same records, XML, hashes and SOAP envelopes as 1.10.
   name, `AeatEnvironment`, optional NumeroInstalacion and certificate holder) and set
   `nowo_verifactu.providers.issuer_registry` to its service id. Then records of unregistered NIFs are refused, each
   issuer is chained, stored and sent in its own environment, and a certificate that does not identify its issuer is
-  refused. Return certificates per NIF from your `providers.certificate` (env paths or your encrypted storage; never
+  refused. With a registry the record's NIF is trimmed and upper-cased and its name must be the profile's (or empty);
+  without one, NIFs and names are written exactly as before. Return certificates per NIF from your `providers.certificate` (env paths or your encrypted storage; never
   plain database columns, never logged). A registry counts as "may be production": the container then requires a
   persistent chain (`hash_chain.storage: doctrine` or `hash_chain.repository`) when it can submit. An issuer that moves
   from the sandbox to production starts a new chain: reset its head first (`nowo:verifactu:reset-chain` or
@@ -68,9 +69,10 @@ the same records, XML, hashes and SOAP envelopes as 1.10.
   Code that already caught `ChainTransactionLostException` keeps working.
 - **Chain administration (optional).** `ChainAdministrationInterface` denies everything until you alias your checker
   with `nowo_verifactu.chain_administration.access_checker`. The console commands are unchanged.
-- **Redaction.** AEAT error texts (`submission.errors`, `raw_response`, `AeatBatchResponse::$failure`, line
-  descriptions, stored `submission_error`) and XSD errors no longer contain the recipients' names, NIFs or foreign ids:
-  `[redacted]` stands in their place. If you parsed those values out of the AEAT text, read them from the record.
+- **Redaction.** AEAT error texts (`submission.errors`, `AeatBatchResponse::$failure`, line descriptions, stored
+  `submission_error`, and in `raw_response` the DescripcionErrorRegistro and faultstring texts) and XSD errors no longer
+  contain the recipients' names, NIFs or foreign ids: `[redacted]` stands in their place (free texts are also
+  entity-decoded). If you parsed those values out of the AEAT text, read them from the record.
 
 ## To 1.10.2
 

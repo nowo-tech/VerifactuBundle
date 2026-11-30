@@ -2,9 +2,9 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/verifactu-bundle`  
-**Last audited**: 2026-11-30 (138/138; 1.11.0 adds 13 files: issuer registry, certificate holder check, chain administration, retryable marker, recipient redaction)
+**Last audited**: 2026-11-30 (139/139; 1.11.0 adds 14 files: issuer registry, certificate holder check, chain administration, retryable marker, recipient redaction)
 
-Every production artifact under `src/` is mapped below (138/138; audit: `git ls-files src | wc -l`).
+Every production artifact under `src/` is mapped below (139/139; audit: `git ls-files src | wc -l`).
 
 ## Bundle & DI
 
@@ -83,6 +83,7 @@ Every production artifact under `src/` is mapped below (138/138; audit: `git ls-
 | `Client/AeatSubmissionClientInterface.php` | Submission contract | FR-CLIENT-001 |
 | `Client/NullAeatSubmissionClient.php` | Dev null client | FR-CLIENT-001 |
 | `Client/SoapAeatSubmissionClient.php` | Production SOAP client | FR-CLIENT-002 |
+| `Client/IssuerCertificateCheckInterface.php` | Certificate check before chaining a record that will be sent (1.11, ZFS-L4) | FR-CERT-003 |
 | `Client/SoapEnvelopeBuilder.php` | SOAP envelope | FR-CLIENT-002 |
 | `Client/AeatEndpointResolver.php` | Endpoint resolution | FR-CLIENT-002 |
 | `Client/CurlSoapTransport.php` | mTLS transport | FR-CLIENT-002 |
@@ -254,7 +255,7 @@ Every production artifact under `src/` is mapped below (138/138; audit: `git ls-
 | Generators | 2 | 2 |
 | Validators | 3 | 3 |
 | QR | 2 | 2 |
-| AEAT clients | 10 | 10 |
+| AEAT clients | 11 | 11 |
 | Signing & certificates | 8 | 8 |
 | Storage | 19 | 19 |
 | Processing & events | 14 | 14 |
@@ -268,4 +269,4 @@ Every production artifact under `src/` is mapped below (138/138; audit: `git ls-
 | Batch submission & flow control | 6 | 6 |
 | Messenger | 2 | 2 |
 | Exceptions | 7 | 7 |
-| **Total production sources** | **138** | **138** |
+| **Total production sources** | **139** | **139** |

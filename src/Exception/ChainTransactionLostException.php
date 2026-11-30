@@ -23,11 +23,11 @@ use Throwable;
  * Inside Doctrine's Connection::transactional() on MySQL / MariaDB, its rollBack() finds no open transaction and throws
  * NoActiveTransaction with this exception as its previous one: look for it along getPrevious() (find()).
  *
- * Retryable (1.11, RetryableUnitExceptionInterface): it is only ever thrown BEFORE anything was sent to the AEAT and
- * while nothing of the unit can commit (after the AEAT request, a lost head becomes SubmittedRecordNotCommittedException,
- * which is never retryable), so a host retry policy may replay the whole unit automatically. Make the unit itself
- * idempotent with the AEAT: chain inside it with process($record) (no submitToAeat), and send with the batch submitter,
- * whose claim token and Huella keep a replayed submission from registering twice.
+ * Retryable (1.11, RetryableUnitExceptionInterface), per process() call: the call that throws it sent nothing to the
+ * AEAT (after the AEAT request a lost head becomes SubmittedRecordNotCommittedException, never retryable), and nothing
+ * of the host's transaction can commit. A unit is replay-safe only when none of its process() calls uses
+ * `submitToAeat: true` (an earlier call of the unit would be sent again): chain inside the unit with process($record),
+ * and send with the batch submitter, whose claim token and Huella keep a replayed submission from registering twice.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech

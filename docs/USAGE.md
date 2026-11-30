@@ -182,12 +182,16 @@ nowo_verifactu:
 
 What changes with a registry:
 
-- every record is resolved by its own `issuerNif`: the profile's name (unless the record brings one), environment and
-  NumeroInstalacion; an unknown NIF is refused before anything is chained;
+- every record is resolved by its own `issuerNif` (trimmed and upper-cased), after the
+  `BEFORE_BILLING_RECORD_GENERATION` listeners: the profile's name, environment and NumeroInstalacion. A record that
+  brings a name different from its profile's is refused (`validation.issuer_name.profile_mismatch`), and an unknown NIF
+  is refused, before anything is chained;
 - each issuer has its own chain (head, record log, chain lock): two NIFs processed in any order, or at the same time,
   never chain onto each other, and a lock on one never blocks the other;
-- the SOAP client sends each issuer's records with its own Cabecera, to its environment, and both the client and the
-  signer refuse a certificate that does not identify the issuer (`IssuerCertificateMismatchException`, nothing sent);
+- the SOAP client sends each issuer's records with its own Cabecera (the profile's name), to its environment, and both
+  the client and the signer refuse a certificate that does not identify the issuer (`IssuerCertificateMismatchException`,
+  nothing sent). With `submitToAeat: true` the certificate is checked before the record is chained, so a refusal leaves
+  the chain head where it was;
 - moving an issuer from the sandbox to production starts a new chain: reset its head
   ([Chain administration](#chain-administration)) before its first production record.
 
@@ -666,8 +670,9 @@ domain event when the AEAT answers, either map `$result['submission']` in the ad
   transaction is already gone and the connection was closed, so run nothing more of it and start the unit of work again
   ([CONFIGURATION](CONFIGURATION.md#hash-chain-persistence)). Since 1.11 it implements
   `Exception\RetryableUnitExceptionInterface`: a generic retry policy (an issue participant replaying its unit) can
-  key on the marker. Keep the unit free of AEAT I/O (`process()` without `submitToAeat`, then the batch submitter) and
-  the replay is idempotent with the AEAT.
+  key on the marker. The guarantee is per `process()` call: a unit is replay-safe only when none of its calls uses
+  `submitToAeat: true` (chain in the unit, send with the batch submitter), otherwise the replay sends the earlier
+  records again.
 - `process(..., submitToAeat: true)` inside your transaction (logged as a warning): if your transaction rolls back after
   the AEAT received the record, the AEAT holds a record whose chain head is gone, and the next record forks the chain at
   the AEAT. The bundle throws `SubmittedRecordNotCommittedException` (with the record and the AEAT answer) when it

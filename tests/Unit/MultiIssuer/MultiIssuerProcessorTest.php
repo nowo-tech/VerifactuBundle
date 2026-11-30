@@ -131,12 +131,49 @@ final class MultiIssuerProcessorTest extends TestCase
         self::assertNull($heads->getLastState(MultiIssuerFixtures::GLOBAL_ISSUER));
     }
 
-    public function testRecordNameWinsOverTheProfileName(): void
+    public function testRecordNameDifferentFromTheProfileIsRefused(): void
     {
-        $record = new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_A, 'N-1', '09-07-2026', 'F1', '21.00', '121.00', '', issuerName: 'Own name', operationDescription: 'x');
-        $result = MultiIssuerFixtures::processor(new InMemoryHashChainRepository())->process($record);
+        $processor = MultiIssuerFixtures::processor(new InMemoryHashChainRepository());
+        $named     = static fn (string $name, string $number): BillingRecord => new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_A, $number, '09-07-2026', 'F1', '21.00', '121.00', '', issuerName: $name, operationDescription: 'x');
 
-        self::assertSame('Own name', $result['record']->issuerName);
+        self::assertSame(['validation.issuer_name.profile_mismatch'], $processor->process($named('Own name', 'N-1'))['errors']);
+        self::assertSame([0 => ['validation.issuer_name.profile_mismatch']], $processor->processBatch([$named('Own name', 'N-2')])['errors']);
+        // The profile's own name (spaces aside) is accepted.
+        $same = $processor->process($named(' Issuer A Test SL ', 'N-3'));
+        self::assertSame([], $same['errors']);
+        self::assertStringContainsString('<NombreRazonEmisor>Issuer A Test SL</NombreRazonEmisor>', (string) $same['record']->xml);
+    }
+
+    public function testListenerMovingTheRecordToAnotherIssuerTakesThatIssuersName(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION, static function (BeforeBillingRecordGenerationEvent $event): void {
+            $record = $event->getRecord();
+            // The listener keeps whatever name the record had and only moves it to B (ZFS-M1).
+            $event->setRecord(new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_B, $record->invoiceSeriesNumber, $record->issueDate, 'F1', '21.00', '121.00', '', issuerName: $record->issuerName, operationDescription: 'moved'));
+        });
+        $heads     = new InMemoryHashChainRepository();
+        $processor = MultiIssuerFixtures::processor($heads, dispatcher: $dispatcher);
+
+        $single = $processor->process(MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, 'L-1'));
+        $batch  = $processor->processBatch([MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, 'L-2')]);
+
+        foreach ([$single['record'], $batch['records'][0]] as $record) {
+            self::assertSame('Issuer B Test SL', $record->issuerName);
+            self::assertSame(AeatEnvironment::Production, $record->environment);
+            self::assertStringContainsString('<NombreRazonEmisor>Issuer B Test SL</NombreRazonEmisor>', (string) $record->xml);
+            self::assertStringNotContainsString('Issuer A', (string) $record->xml);
+        }
+        self::assertNull($heads->getLastState(TwoIssuerRegistry::ISSUER_A));
+    }
+
+    public function testRegistryNormalisesTheNif(): void
+    {
+        $result = MultiIssuerFixtures::processor(new InMemoryHashChainRepository())->process(MultiIssuerFixtures::record(' ' . strtolower(TwoIssuerRegistry::ISSUER_A) . ' ', 'I-1'));
+
+        self::assertSame([], $result['errors']);
+        self::assertSame(TwoIssuerRegistry::ISSUER_A, $result['record']->issuerNif);
+        self::assertStringContainsString('<IDEmisorFactura>' . TwoIssuerRegistry::ISSUER_A . '</IDEmisorFactura>', (string) $result['record']->xml);
     }
 
     public function testProfileWithoutNameLeavesTheRecordWithout(): void

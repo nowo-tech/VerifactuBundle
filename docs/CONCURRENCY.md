@@ -88,9 +88,11 @@ committed watermark, unique violation and connection loss not transient), and
 - **Retry the whole unit of work, never `process()` alone.** After a lock conflict inside your transaction, roll back
   and run your transaction again (your writes and `process()`). After `ChainTransactionLostException` the server already
   rolled back your transaction and the bundle closed the connection: run nothing more of the lost unit on it.
-- **`ChainTransactionLostException` is retryable (1.11).** It implements `Exception\RetryableUnitExceptionInterface`:
-  it is thrown only before anything reaches the AEAT (after the AEAT request a lost head becomes
-  `SubmittedRecordNotCommittedException`, never retryable) and while nothing of the unit can commit. A retry policy that
+- **`ChainTransactionLostException` is retryable (1.11), per `process()` call.** It implements
+  `Exception\RetryableUnitExceptionInterface`: the call that throws it sent nothing to the AEAT (after the AEAT request a
+  lost head becomes `SubmittedRecordNotCommittedException`, never retryable) and nothing of the host's transaction can
+  commit. It says nothing about earlier calls of the same unit: a unit is replay-safe only when none of its `process()`
+  calls uses `submitToAeat: true` (an earlier call would be sent again on the replay). For such a unit, a retry policy that
   catches the marker (along `getPrevious()`, or `ChainTransactionLostException::find()`), rolls back when
   `$connection->isTransactionActive()` and replays the whole unit is safe. transaction-doctrine's write unit replays it
   on its own only when its previous exception is a lock conflict (deadlock, lock-wait timeout); a policy keyed on the

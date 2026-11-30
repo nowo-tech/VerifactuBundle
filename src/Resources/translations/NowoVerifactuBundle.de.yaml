@@ -5,6 +5,8 @@ validation:
     invalid: 'Die Steuer-ID des Ausstellers (NIF/CIF/NIE) ist ungültig.'
     provider_mismatch: 'Die Steuernummer des Ausstellers im Datensatz ist nicht der Aussteller dieser Anwendung (Aussteller-Provider).'
     not_registered: 'Die Steuernummer des Ausstellers ist in dieser Anwendung nicht registriert (Ausstellerregister).'
+  issuer_name:
+    profile_mismatch: 'Der Ausstellername des Datensatzes weicht vom registrierten Namen seines Ausstellers ab (Ausstellerregister).'
   invoice_series_number:
     empty: 'Serie und Rechnungsnummer dürfen nicht leer sein.'
   issue_date:

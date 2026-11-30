@@ -5,6 +5,8 @@ validation:
     invalid: 'Le NIF/CIF/NIE de l''émetteur est invalide.'
     provider_mismatch: 'L''identifiant fiscal de l''émetteur de l''enregistrement n''est pas l''émetteur de cette application (fournisseur d''émetteur).'
     not_registered: 'Le NIF de l''émetteur de l''enregistrement n''est pas enregistré dans cette application (registre des émetteurs).'
+  issuer_name:
+    profile_mismatch: 'Le nom de l''émetteur de l''enregistrement diffère du nom enregistré de son émetteur (registre des émetteurs).'
   invoice_series_number:
     empty: 'La série et le numéro de facture ne peuvent pas être vides.'
   issue_date:
