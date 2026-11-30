@@ -22,6 +22,7 @@ use Nowo\VerifactuBundle\Model\BillingRecord;
 use Nowo\VerifactuBundle\Model\RecordSubmissionOutcome;
 use Nowo\VerifactuBundle\Model\RecordSubmissionStatus;
 use Nowo\VerifactuBundle\Model\StoredBillingRecord;
+use Nowo\VerifactuBundle\Redaction\RecipientRedactor;
 use Nowo\VerifactuBundle\Repository\HashChainRepositoryInterface;
 use Nowo\VerifactuBundle\Repository\LockableHashChainRepositoryInterface;
 use Nowo\VerifactuBundle\Repository\SubmissionQueueInterface;
@@ -144,6 +145,7 @@ final class BillingRecordBatchSubmitter
         private readonly int $maxAttempts = 5,
         private readonly int $pauseSeconds = 3600,
         private readonly AeatFaultClassifier $faultClassifier = new AeatFaultClassifier(),
+        private readonly RecipientRedactor $redactor = new RecipientRedactor(),
     ) {
     }
 
@@ -219,8 +221,11 @@ final class BillingRecordBatchSubmitter
             $transmitted = true;
             $this->queue->markTransmitted($issuerNif, $token);
         };
+        $records = array_map(static fn (StoredBillingRecord $stored): BillingRecord => $stored->record, $claimed);
         try {
-            $response = $this->client->submitBatch(array_map(static fn (StoredBillingRecord $stored): BillingRecord => $stored->record, $claimed), $beforeTransmit);
+            // Recipient values the AEAT echoes (fault string, DescripcionErrorRegistro, raw body) are removed before the
+            // answer is logged, stored, returned or given to a listener (1.11).
+            $response = $this->redactor->redactBatchResponse($this->client->submitBatch($records, $beforeTransmit), $records);
         } catch (Throwable $exception) {
             // No request left the process, or its answer is unknown: the records go back as they were, untouched.
             $this->putBack($issuerNif, $token, $mode, $exception::class);

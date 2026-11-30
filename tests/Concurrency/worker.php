@@ -10,7 +10,9 @@ declare(strict_types=1);
  * that reads something first, so MySQL / MariaDB REPEATABLE READ fix its snapshot before process()).
  * In host-transaction modes the host also writes a row of its own (host_invoice) before process(), and a failure is
  * handled like a realistic host: one rollBack() (when a transaction is still active), then the WHOLE unit of work
- * (transaction, host write, process()) is retried on a RetryableException or a ChainTransactionLostException.
+ * (transaction, host write, process()) is retried on a RetryableException or a RetryableUnitExceptionInterface
+ * (ChainTransactionLostException). With VERIFACTU_TEST_ISSUER_REGISTRY=1 and <issuers> = 2 the two issuers are those of
+ * TwoIssuerRegistry (A sandbox, B production).
  * Output lines: "C <issuer> <previousHash> <hash>" per committed record, "R <class>" per retried error,
  * "E <class>: <message>" per failure, and "N <DBAL nesting level>" at the end.
  */
@@ -18,7 +20,7 @@ declare(strict_types=1);
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\Persistence\ManagerRegistry;
-use Nowo\VerifactuBundle\Exception\ChainTransactionLostException;
+use Nowo\VerifactuBundle\Exception\RetryableUnitExceptionInterface;
 use Nowo\VerifactuBundle\Model\BillingRecord;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Service\BillingRecordProcessor;
@@ -88,7 +90,9 @@ for ($i = 1; $i <= (int) $records; ++$i) {
                     fwrite($output, 'E host rollBack failed: ' . $rollbackFailure::class . "\n");
                 }
             }
-            $retryable = $exception instanceof RetryableException || $exception instanceof ChainTransactionLostException;
+            // The host retry policy of 1.11: DBAL's lock conflicts and the bundle's retryable unit failures
+            // (ChainTransactionLostException).
+            $retryable = $exception instanceof RetryableException || $exception instanceof RetryableUnitExceptionInterface;
             if (!$retryable || $attempt >= 50) {
                 fwrite($output, 'E ' . $exception::class . ': ' . substr($exception->getMessage(), 0, 300) . "\n");
                 break;

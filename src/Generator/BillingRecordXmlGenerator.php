@@ -305,7 +305,8 @@ final class BillingRecordXmlGenerator
 
     /**
      * DetalleDesglose in the XSD order: Impuesto?, ClaveRegimen?, CalificacionOperacion | OperacionExenta,
-     * TipoImpositivo?, BaseImponibleOimporteNoSujeto, CuotaRepercutida?. Impuesto (AEAT ImpuestoType: 01 IVA, 02 IPSI,
+     * TipoImpositivo?, BaseImponibleOimporteNoSujeto, CuotaRepercutida?, TipoRecargoEquivalencia?,
+     * CuotaRecargoEquivalencia?. Impuesto (AEAT ImpuestoType: 01 IVA, 02 IPSI,
      * 03 IGIC, 05 Otros) is optional (AEAT assumes 01). N1 / N2 and exempt lines carry no rate nor tax (validations
      * v1.2.2, §15.4 and §15.5).
      */
@@ -334,6 +335,11 @@ final class BillingRecordXmlGenerator
         $xml .= '      <BaseImponibleOimporteNoSujeto>' . $this->escape($breakdown->taxBase) . '</BaseImponibleOimporteNoSujeto>' . "\n";
         if ($withRate) {
             $xml .= '      <CuotaRepercutida>' . $this->escape($breakdown->taxAmount) . '</CuotaRepercutida>' . "\n";
+        }
+        // Recargo de equivalencia (1.11): only when the line carries it, so a record without RE renders as before.
+        if ($withRate && trim((string) $breakdown->surchargeRate) !== '' && trim((string) $breakdown->surchargeAmount) !== '') {
+            $xml .= '      <TipoRecargoEquivalencia>' . $this->escape((string) $breakdown->surchargeRate) . '</TipoRecargoEquivalencia>' . "\n";
+            $xml .= '      <CuotaRecargoEquivalencia>' . $this->escape((string) $breakdown->surchargeAmount) . '</CuotaRecargoEquivalencia>' . "\n";
         }
 
         return $xml . ('    </DetalleDesglose>' . "\n");

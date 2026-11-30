@@ -1,0 +1,231 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\VerifactuBundle\Tests\Unit\MultiIssuer;
+
+use ArrayObject;
+use Nowo\VerifactuBundle\Client\AeatResponseParser;
+use Nowo\VerifactuBundle\Model\AeatBatchResponse;
+use Nowo\VerifactuBundle\Model\BatchSubmissionResult;
+use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\Recipient;
+use Nowo\VerifactuBundle\Model\RecordSubmissionStatus;
+use Nowo\VerifactuBundle\Model\RecordType;
+use Nowo\VerifactuBundle\Redaction\RecipientRedactor;
+use Nowo\VerifactuBundle\Repository\InMemoryBillingRecordStore;
+use Nowo\VerifactuBundle\Repository\InMemoryHashChainRepository;
+use Nowo\VerifactuBundle\Service\BillingRecordBatchSubmitter;
+use Nowo\VerifactuBundle\Submission\CacheFlowControl;
+use Nowo\VerifactuBundle\Tests\Support\MultiIssuerFixtures;
+use Nowo\VerifactuBundle\Tests\Support\RecordingAeatSubmissionClient;
+use Nowo\VerifactuBundle\Tests\Support\RecordingLogger;
+use Nowo\VerifactuBundle\Tests\Support\ScriptedBatchClient;
+use Nowo\VerifactuBundle\Tests\Support\TwoIssuerRegistry;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Throwable;
+
+use const ENT_XML1;
+use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_UNICODE;
+
+/**
+ * 1.11 canary: a recipient's name, NIF and foreign id never reach a log line, an event's text, a stored error, a
+ * returned error or an exception message, even when the AEAT (or libxml) echoes them back.
+ *
+ * @author Nowo.tech
+ * @copyright 2026 Nowo.tech
+ */
+final class RecipientRedactionCanaryTest extends TestCase
+{
+    private const CANARY_NAME = 'Canary Zx81 & Söhne';
+    private const CANARY_NIF  = '10000003V';
+    private const CANARY_ID   = 'CANARYPASSPORTZX81X';
+
+    /** @var list<object> */
+    private array $events = [];
+
+    private RecordingLogger $logger;
+
+    private EventDispatcher $dispatcher;
+
+    protected function setUp(): void
+    {
+        $this->logger     = new RecordingLogger();
+        $this->dispatcher = new EventDispatcher();
+        foreach (['nowo_verifactu.after_aeat_submission', 'nowo_verifactu.after_record_submission', 'nowo_verifactu.record_submission_failed', 'nowo_verifactu.issuer_submission_paused', 'nowo_verifactu.issuer_submission_stalled'] as $name) {
+            $this->dispatcher->addListener($name, function (object $event): void {
+                $this->events[] = $event;
+            });
+        }
+    }
+
+    public function testSingleSubmissionAnswerIsRedacted(): void
+    {
+        $echo   = 'Codigo[1104]. NIF: ' . self::CANARY_NIF . '. NOMBRE_RAZON: ' . self::CANARY_NAME;
+        $client = new RecordingAeatSubmissionClient(new ArrayObject(), ['success' => false, 'errors' => [$echo], 'raw_response' => '<f>' . htmlspecialchars($echo, ENT_XML1) . '</f>']);
+        $result = MultiIssuerFixtures::processor(new InMemoryHashChainRepository(), client: $client, dispatcher: $this->dispatcher, logger: $this->logger)
+            ->process($this->record('C-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF)), submitToAeat: true);
+
+        self::assertSame(['Codigo[1104]. NIF: [redacted]. NOMBRE_RAZON: [redacted]'], ($result['submission'] ?? [])['errors'] ?? null);
+        $this->assertNoCanary([$result['submission'] ?? null, $this->logger->records, $this->eventTexts()]);
+        self::assertCount(1, $this->events);
+    }
+
+    public function testXsdErrorsAreRedacted(): void
+    {
+        // An IDOtro id longer than the XSD allows: libxml quotes the value in its error.
+        $long   = self::CANARY_ID . 'TOOLONGFORTHEXSD';
+        $result = MultiIssuerFixtures::processor(new InMemoryHashChainRepository(), logger: $this->logger)
+            ->process($this->record('C-2', Recipient::withForeignId(self::CANARY_NAME, Recipient::ID_TYPE_PASSPORT, $long, 'FR')));
+
+        self::assertNotSame([], $result['errors']);
+        foreach ($result['errors'] as $error) {
+            self::assertStringNotContainsString($long, $error);
+        }
+    }
+
+    public function testBatchLineDescriptionsAreRedacted(): void
+    {
+        [$heads, $store] = $this->chained();
+        $client          = new ScriptedBatchClient(
+            // A per-record refusal whose description echoes the recipient.
+            static fn (array $records): AeatBatchResponse => new AeatBatchResponse(AeatBatchResponse::ENVIO_PARTIALLY_CORRECT, [
+                ScriptedBatchClient::line($records[0], RecordSubmissionStatus::Rejected, 1104, 'NIF ' . self::CANARY_NIF . ' de ' . mb_strtoupper(self::CANARY_NAME)),
+                ScriptedBatchClient::line($records[1], RecordSubmissionStatus::Accepted),
+            ], 'CSV-1', 0, rawResponse: '<x>' . self::CANARY_NIF . '</x>'),
+        );
+        $result = $this->submitter($store, $client, $heads)->submitPending(TwoIssuerRegistry::ISSUER_A);
+
+        self::assertSame(BatchSubmissionResult::STATE_SENT, $result->state);
+        $response = $result->response;
+        self::assertInstanceOf(AeatBatchResponse::class, $response);
+        self::assertSame('NIF [redacted] de [redacted]', $response->lines[0]->errorDescription);
+        self::assertNotSame([], $this->events);
+        $this->assertNoCanary([$this->logger->records, $this->eventTexts(), $this->storedErrors($store), [$response->failure, $response->rawResponse]]);
+    }
+
+    public function testBatchFaultTextsAreRedactedEverywhere(): void
+    {
+        [$heads, $store] = $this->chained();
+        $echo            = static fn (string $code): AeatBatchResponse => (new AeatResponseParser())->parse(
+            '<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"><env:Body><env:Fault><faultcode>env:Client</faultcode>'
+            . '<faultstring>Codigo[' . $code . '].Destinatario ' . htmlspecialchars(self::CANARY_NAME, ENT_XML1) . ' NIF ' . self::CANARY_NIF . ' ID ' . self::CANARY_ID . '</faultstring></env:Fault></env:Body></env:Envelope>',
+            500,
+        );
+        // A record fault (the record sent alone is failed at once), then an issuer fault (the issuer is paused).
+        $submitter = $this->submitter($store, new ScriptedBatchClient(static fn (): AeatBatchResponse => $echo('4102'), static fn (): AeatBatchResponse => $echo('4104')), $heads, 1);
+        $results   = [$submitter->submitPending(TwoIssuerRegistry::ISSUER_A), $submitter->submitPending(TwoIssuerRegistry::ISSUER_A)];
+
+        self::assertSame([BatchSubmissionResult::STATE_FAILED, BatchSubmissionResult::STATE_PAUSED], array_map(static fn (BatchSubmissionResult $r): string => $r->state, $results));
+        self::assertNotSame([], array_filter($this->storedErrors($store)));
+        self::assertCount(2, $this->events);
+        self::assertStringContainsString('[redacted]', (string) $results[0]->response?->failure);
+        $this->assertNoCanary([$this->logger->records, $this->eventTexts(), $this->storedErrors($store), array_map(static fn (BatchSubmissionResult $r): array => [$r->response?->failure, $r->response?->rawResponse], $results)]);
+    }
+
+    /**
+     * Two stored, pending records of issuer A, each with a canary recipient.
+     *
+     * @return array{InMemoryHashChainRepository, InMemoryBillingRecordStore}
+     */
+    private function chained(): array
+    {
+        $heads = new InMemoryHashChainRepository();
+        $store = new InMemoryBillingRecordStore();
+        // Each record has both canary recipients: whichever record a request carries, the AEAT may echo all three values.
+        $recipients = [Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF), Recipient::withForeignId(self::CANARY_NAME, Recipient::ID_TYPE_PASSPORT, self::CANARY_ID, 'FR')];
+        $batch      = MultiIssuerFixtures::processor($heads, store: $store)->processBatch([
+            new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_A, 'B-1', '09-07-2026', 'F1', '21.00', '121.00', '', operationDescription: 'Canary', recipients: $recipients),
+            new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_A, 'B-2', '09-07-2026', 'F1', '21.00', '121.00', '', operationDescription: 'Canary', recipients: $recipients),
+        ]);
+        self::assertSame([], $batch['errors']);
+
+        return [$heads, $store];
+    }
+
+    private function submitter(InMemoryBillingRecordStore $store, ScriptedBatchClient $client, InMemoryHashChainRepository $heads, int $batchSize = 1000): BillingRecordBatchSubmitter
+    {
+        return new BillingRecordBatchSubmitter($store, $client, $heads, $this->dispatcher, new CacheFlowControl(new ArrayAdapter()), new MockClock('2026-07-09 10:00:00'), $this->logger, batchSize: $batchSize, defaultWait: 0, maxAttempts: 1);
+    }
+
+    /**
+     * @return list<?string>
+     */
+    private function storedErrors(InMemoryBillingRecordStore $store): array
+    {
+        return array_map(static fn ($stored): ?string => $stored->submissionError, iterator_to_array($store->findByIssuer(TwoIssuerRegistry::ISSUER_A), false));
+    }
+
+    public function testRedactorKeepsShortValuesAndTextWithoutRecipients(): void
+    {
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('R-1', new Recipient('Al', '12'));
+
+        self::assertSame('Al 12 stays', $redactor->redact('Al 12 stays', [$record]));
+        self::assertSame(['x'], $redactor->redactAll(['x'], [$this->record('R-2')]));
+        self::assertSame(['errors' => ['x']], $redactor->redactSubmission(['errors' => ['x']], $this->record('R-3')));
+        $response = AeatBatchResponse::failed('no answer');
+        self::assertSame($response, $redactor->redactBatchResponse($response, [$this->record('R-4')]));
+        // Numeric ids are redacted too (they become integer array keys internally).
+        self::assertSame('id [redacted]', $redactor->redact('id 123456789', [$this->record('R-5', Recipient::withForeignId('Name', '03', '123456789', 'FR'))]));
+        // Not valid UTF-8: byte-wise fallback.
+        self::assertSame("bad \xff [redacted]", $redactor->redact("bad \xff " . self::CANARY_NIF, [$this->record('R-7', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))]));
+        self::assertSame(['errors' => ['[redacted]', 42]], $redactor->redactSubmission(['errors' => [self::CANARY_NIF, 42]], $this->record('R-8', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))));
+        self::assertSame(['errors' => 'kept', 'raw_response' => 7], $redactor->redactSubmission(['errors' => 'kept', 'raw_response' => 7], $this->record('R-6', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))));
+    }
+
+    private function record(string $number, ?Recipient $recipient = null): BillingRecord
+    {
+        return MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, $number, $recipient);
+    }
+
+    /**
+     * The text-carrying fields of every captured event (the record itself is the payload by design).
+     *
+     * @return list<mixed>
+     */
+    private function eventTexts(): array
+    {
+        $texts = [];
+        foreach ($this->events as $event) {
+            if (method_exists($event, 'getSubmission')) {
+                $texts[] = $event->getSubmission();
+            }
+            foreach (['failure', 'reason'] as $property) {
+                if (property_exists($event, $property)) {
+                    $texts[] = $event->{$property};
+                }
+            }
+            if (property_exists($event, 'response') && $event->response instanceof AeatBatchResponse) {
+                $texts[] = [$event->response->failure, $event->response->rawResponse, array_map(static fn ($l) => $l->errorDescription, $event->response->lines)];
+            }
+            if (property_exists($event, 'stored')) {
+                $texts[] = $event->stored->submissionError;
+            }
+            if (property_exists($event, 'outcome')) {
+                $texts[] = $event->outcome->errorDescription;
+            }
+        }
+
+        return $texts;
+    }
+
+    /**
+     * @param list<mixed> $haystacks
+     */
+    private function assertNoCanary(array $haystacks): void
+    {
+        try {
+            $dump = json_encode($haystacks, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        } catch (Throwable $exception) {
+            self::fail($exception->getMessage());
+        }
+        foreach ([self::CANARY_NAME, htmlspecialchars(self::CANARY_NAME, ENT_XML1), mb_strtoupper(self::CANARY_NAME), self::CANARY_NIF, self::CANARY_ID] as $canary) {
+            self::assertStringNotContainsStringIgnoringCase($canary, $dump, 'Recipient data leaked: ' . $canary);
+        }
+    }
+}

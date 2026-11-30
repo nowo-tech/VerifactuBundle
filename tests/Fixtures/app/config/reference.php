@@ -149,6 +149,10 @@ use Symfony\Component\Config\Loader\ParamConfigurator as Param;
  *         software_identity?: scalar|Param|null, // Service id implementing Nowo\VerifactuBundle\Provider\SoftwareIdentityProviderInterface // Default: null
  *         aeat_environment?: scalar|Param|null, // Service id implementing Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface (null = aeat.environment) // Default: null
  *         certificate?: scalar|Param|null, // Service id implementing Nowo\VerifactuBundle\Certificate\CertificateProviderInterface, per issuer NIF (null = aeat.certificate_path / certificate_password) // Default: null
+ *         issuer_registry?: scalar|Param|null, // Service id implementing Nowo\VerifactuBundle\Provider\IssuerRegistryInterface (1.11): several issuers, each with its own name, AEAT environment, NumeroInstalacion and certificate holder, selected per record NIF; unregistered NIFs are refused. Null = one issuer, as before // Default: null
+ *     },
+ *     chain_administration?: array{ // ChainAdministrationInterface (1.11): inspect, verify, reset and repair issuer chains from host code
+ *         access_checker?: scalar|Param|null, // Service id implementing Nowo\VerifactuBundle\Administration\ChainAdministrationAccessCheckerInterface (null = deny every call) // Default: null
  *     },
  *     hash_chain?: array{
  *         storage?: "memory"|"doctrine"|Param, // Default: "memory"

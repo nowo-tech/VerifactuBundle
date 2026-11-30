@@ -20,6 +20,13 @@ namespace Nowo\VerifactuBundle\Model;
  * For N1, N2 and exempt operations the XML has no TipoImpositivo nor CuotaRepercutida (validations §15.4 / §15.5); for
  * S2 both must be 0.
  *
+ * Recargo de equivalencia (1.11), each omitted from the XML when null:
+ * - $surchargeRate: TipoRecargoEquivalencia, the RE percentage (e.g. 5.2 with a 21 % rate, 1.4 with 10 %, 0.5 with 4 %);
+ * - $surchargeAmount: CuotaRecargoEquivalencia, the RE amount of the line.
+ * The AEAT schema carries RE per breakdown line (DetalleDesglose), not per invoice line: put each RE rate on the
+ * breakdown line of its tax rate. Both or neither; only on subject, non-exempt IVA lines (S1, Impuesto 01 or none).
+ * CuotaTotal stays the caller's: include the RE amounts in it as your invoice does (the fingerprint hashes CuotaTotal).
+ *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
  */
@@ -36,6 +43,8 @@ final class TaxBreakdown
         public readonly ?string $regimeKey = null,
         public readonly ?string $qualification = null,
         public readonly ?string $exemption = null,
+        public readonly ?string $surchargeRate = null,
+        public readonly ?string $surchargeAmount = null,
     ) {
     }
 }

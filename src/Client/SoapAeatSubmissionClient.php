@@ -6,13 +6,17 @@ namespace Nowo\VerifactuBundle\Client;
 
 use InvalidArgumentException;
 use Nowo\VerifactuBundle\Certificate\Certificate;
+use Nowo\VerifactuBundle\Certificate\CertificateHolderVerifier;
 use Nowo\VerifactuBundle\Certificate\CertificateProviderInterface;
 use Nowo\VerifactuBundle\Certificate\TemporaryCertificateFile;
+use Nowo\VerifactuBundle\Exception\IssuerCertificateMismatchException;
 use Nowo\VerifactuBundle\Model\AeatBatchResponse;
 use Nowo\VerifactuBundle\Model\AeatEnvironment;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\IssuerProfile;
 use Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface;
 use Nowo\VerifactuBundle\Provider\IssuerProviderInterface;
+use Nowo\VerifactuBundle\Provider\IssuerRegistryInterface;
 use SensitiveParameter;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
@@ -39,6 +43,11 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
      * a certificate provider (per issuer NIF) or an environment provider, the static certificate settings or environment
      * are ignored likewise; certificate contents are written to a private temporary file for the cURL call only.
      *
+     * With an issuer registry (1.11) the Cabecera issuer and the fallback environment come from the profile of the
+     * records' issuer NIF, an unregistered NIF is refused, and the certificate must identify the profile's expected
+     * holder (CertificateHolderVerifier); a refusal (IssuerCertificateMismatchException) happens before anything is
+     * transmitted.
+     *
      * @param array{nif: string, name?: string} $issuerConfig
      */
     public function __construct(
@@ -57,6 +66,8 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         private readonly ?CertificateProviderInterface $certificateProvider = null,
         private readonly ?AeatEnvironmentProviderInterface $environmentProvider = null,
         private readonly AeatResponseParser $responseParser = new AeatResponseParser(),
+        private readonly ?IssuerRegistryInterface $issuerRegistry = null,
+        private readonly CertificateHolderVerifier $holderVerifier = new CertificateHolderVerifier(),
     ) {
     }
 
@@ -65,10 +76,11 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
      */
     public function submit(BillingRecord $record): array
     {
-        $certificate = $this->certificateFor($record->issuerNif);
-        // A chained record goes to the environment it was chained for; otherwise the current one.
-        $environment = $record->environment ?? $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->environment);
-        $payload     = $this->envelopeBuilder->buildSubmissionEnvelope($record, $this->issuerProvider?->getIssuer()->toArray() ?? $this->issuerConfig);
+        $profile     = $this->profileFor($record->issuerNif);
+        $certificate = $this->certificateFor($record->issuerNif, $profile);
+        // A chained record goes to the environment it was chained for; otherwise the issuer's, or the current one.
+        $environment = $record->environment ?? $this->fallbackEnvironment($profile);
+        $payload     = $this->envelopeBuilder->buildSubmissionEnvelope($record, $this->issuerConfigFor($profile));
         $endpoint    = $this->endpointResolver->resolve($this->mode, $environment, $this->certificateType);
         $response    = $this->transmit($certificate, $endpoint, $payload);
 
@@ -115,15 +127,16 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         if ($records === []) {
             throw new InvalidArgumentException('An AEAT submission needs at least one record.');
         }
-        $environment = $records[0]->environment ?? $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->environment);
+        $profile     = $this->profileFor($records[0]->issuerNif);
+        $environment = $records[0]->environment ?? $this->fallbackEnvironment($profile);
         foreach ($records as $record) {
             if ($record->environment !== null && $record->environment !== $environment) {
                 throw new InvalidArgumentException('All records of one AEAT submission must belong to the same AEAT environment.');
             }
         }
 
-        $certificate = $this->certificateFor($records[0]->issuerNif);
-        $payload     = $this->envelopeBuilder->buildBatchEnvelope($records, $this->issuerProvider?->getIssuer()->toArray() ?? $this->issuerConfig);
+        $certificate = $this->certificateFor($records[0]->issuerNif, $profile);
+        $payload     = $this->envelopeBuilder->buildBatchEnvelope($records, $this->issuerConfigFor($profile));
         $endpoint    = $this->endpointResolver->resolve($this->mode, $environment, $this->certificateType);
         if ($beforeTransmit !== null) {
             // The request is built and about to leave: from here on it counts as an attempt (it may reach the AEAT).
@@ -137,7 +150,43 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
         return $this->responseParser->parse($response['body'], $response['status_code'], $endpoint);
     }
 
-    private function certificateFor(string $issuerNif): Certificate
+    /**
+     * The registered profile of the NIF with an issuer registry (IssuerCertificateMismatchException when it has none,
+     * or answers with another NIF's); null without a registry.
+     */
+    private function profileFor(string $issuerNif): ?IssuerProfile
+    {
+        if (!$this->issuerRegistry instanceof IssuerRegistryInterface) {
+            return null;
+        }
+        $nif     = strtoupper(trim($issuerNif));
+        $profile = $this->issuerRegistry->getIssuerProfile($nif);
+        if (!$profile instanceof IssuerProfile || $profile->normalizedNif() !== $nif) {
+            throw new IssuerCertificateMismatchException(IssuerCertificateMismatchException::REASON_UNKNOWN_ISSUER);
+        }
+
+        return $profile;
+    }
+
+    /**
+     * The Cabecera issuer: the profile's with a registry, else the issuer provider's or the static configuration.
+     *
+     * @return array<string, mixed>
+     */
+    private function issuerConfigFor(?IssuerProfile $profile): array
+    {
+        return $profile?->toIssuerIdentity()->toArray() ?? $this->issuerProvider?->getIssuer()->toArray() ?? $this->issuerConfig;
+    }
+
+    /**
+     * The environment of a record that does not carry one: the profile's, else the provider's or the configured one.
+     */
+    private function fallbackEnvironment(?IssuerProfile $profile): AeatEnvironment
+    {
+        return $profile->environment ?? $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->environment);
+    }
+
+    private function certificateFor(string $issuerNif, ?IssuerProfile $profile = null): Certificate
     {
         $certificate = $this->certificateProvider instanceof CertificateProviderInterface
             // Normalised NIF: the provider must still authorize it for the current tenant (see CertificateProviderInterface).
@@ -145,6 +194,10 @@ final class SoapAeatSubmissionClient implements AeatSubmissionClientInterface, B
             : ($this->certificatePath === null || $this->certificatePath === '' ? null : Certificate::fromPath($this->certificatePath, $this->certificatePassword));
         if (!$certificate instanceof Certificate) {
             throw new InvalidArgumentException('AEAT certificate path is required for SOAP submission.');
+        }
+        if ($profile instanceof IssuerProfile) {
+            // A certificate of another issuer (a host or tenant mix-up) is refused before anything leaves the process.
+            $this->holderVerifier->assertIdentifies($certificate, $profile);
         }
 
         return $certificate;

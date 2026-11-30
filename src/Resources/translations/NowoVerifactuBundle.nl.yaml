@@ -4,6 +4,7 @@ validation:
   issuer_nif:
     invalid: 'Het btw-nummer van de afzender (NIF/CIF/NIE) is ongeldig.'
     provider_mismatch: 'Het fiscaal nummer van de uitgever in het record is niet de uitgever van deze applicatie (uitgeversprovider).'
+    not_registered: 'Het fiscale nummer van de uitgever is niet geregistreerd in deze applicatie (uitgeversregister).'
   invoice_series_number:
     empty: 'Serie en factuurnummer mogen niet leeg zijn.'
   issue_date:
@@ -49,3 +50,6 @@ validation:
       invalid: 'Regels met verlegging (S2) hebben tarief 0 en belasting 0 nodig en zijn niet toegestaan op F2- en R5-facturen.'
     not_taxed:
       invalid: 'Niet-belaste (N1, N2) en vrijgestelde regels hebben geen belasting: het belastingbedrag moet 0 of leeg zijn.'
+    surcharge:
+      invalid: 'De recargo de equivalencia heeft zowel het tarief (tot 3 cijfers en 2 decimalen) als het bedrag nodig en is alleen toegestaan op belaste, niet-vrijgestelde btw-regels (S1, belasting 01).'
+      rate_mismatch: 'Het tarief van de recargo de equivalencia past niet bij het btw-tarief van de regel (21 % → 5,2 of 1,75; 10 % → 1,4; 4 % → 0,5).'

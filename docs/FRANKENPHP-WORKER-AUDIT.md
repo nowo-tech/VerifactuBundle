@@ -68,6 +68,7 @@ A bundle that is safe under **B** is safe under **A** and under classic mode / P
 | `Client\SoapAeatSubmissionClient` / `CurlSoapTransport` / `SoapEnvelopeBuilder` / `AeatEndpointResolver` | yes | none | ✅ | ✅ |
 | `Client\NullAeatSubmissionClient` | yes | none | ✅ | ✅ |
 | `Certificate\CertificateLoader` / `Signer\XadesBillingRecordSigner` | yes | none; certificate file read on every `sign()` | ✅ | ✅ |
+| 1.11: `Certificate\CertificateHolderVerifier`, `Redaction\RecipientRedactor`, `Administration\ChainAdministration`, `Administration\DenyAllChainAdministrationAccessChecker`, `Provider\InMemoryIssuerRegistry` | yes | none (`readonly` collaborators; the registry's immutable list); the issuer registry, the certificate provider and the access checker are asked on every call | ✅ | ✅ |
 | `Qr\QrCodeGenerator` / `Qr\QrUrlBuilder` | yes | none | ✅ | ✅ |
 | `Twig\VerifactuTwigExtension` | yes | none (config-only `readonly`) | ✅ | ✅ |
 | `Integration\InvoiceToBillingRecordMapper` | yes | none | ✅ | ✅ |

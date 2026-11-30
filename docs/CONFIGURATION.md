@@ -24,6 +24,9 @@ nowo_verifactu:
         software_identity: null  # service id of your SoftwareIdentityProviderInterface (null = software + installation)
         aeat_environment: null   # service id of your AeatEnvironmentProviderInterface (null = aeat.environment)
         certificate: null        # service id of your CertificateProviderInterface, per issuer NIF (null = aeat.certificate_*)
+        issuer_registry: null    # service id of your IssuerRegistryInterface: several issuers, one profile per NIF (1.11; null = one issuer)
+    chain_administration:
+        access_checker: null     # service id of your ChainAdministrationAccessCheckerInterface (1.11; null = deny every call)
     validation:
         strict: false            # also reject records without recipients (F1, F3, R1 – R4) or TipoRectificativa (R1 – R5)
     xml:
@@ -169,6 +172,29 @@ it on every call; contents are written to a private (0600) temporary file only f
 after, also on failure. `Certificate` hides its contents and password from dumps. A certificate provider enables the
 SOAP client and the signer like a `certificate_path` does. With an environment provider, the container refuses the
 in-memory hash chain together with an AEAT client (the provider may switch to production at runtime).
+
+### Several issuers (1.11)
+
+`providers.issuer_registry` points at your `Provider\IssuerRegistryInterface`. With it, each record is resolved by its
+issuer NIF on every call: `getIssuerProfile($nif)` returns an `IssuerProfile` (NIF, name, `AeatEnvironment`, optional
+NumeroInstalacion, optional certificate holder NIF) or null (the record is refused). The profile's environment replaces
+`aeat.environment` / `providers.aeat_environment` for that issuer, and the SOAP client and the signer refuse a
+certificate whose subject does not identify the issuer (or the declared holder). Like an environment provider, a
+registry counts as "may be production" for the container's persistent-chain check. See
+[USAGE](USAGE.md#several-issuers-per-nif-profiles).
+
+Secrets (REQ-RUNTIME-004 rules 6 – 7): the profile holds no secret. Certificates and their passwords come from your
+`providers.certificate`, per NIF, out of environment variables or Symfony secrets (`Certificate::fromPath()`) or out of
+your encrypted storage (`Certificate::fromContents()` after decryption); never from a plain database column. The bundle
+never logs, dumps, serialises or caches them (`Certificate` masks its contents and password, and refuses
+serialisation). `providers.issuer_registry` and `chain_administration.access_checker` are service ids, read at
+container build: they are not runtime settings.
+
+| Setting | Type | Default | Secret | Env-only | Runtime source |
+| --- | --- | --- | --- | --- | --- |
+| Issuer name, AEAT environment, NumeroInstalacion, certificate holder (per NIF) | `IssuerProfile` | none (no registry) | no | no | `IssuerRegistryInterface`, every call |
+| AEAT certificate and password (per NIF) | `Certificate` | `aeat.certificate_path` / `_password` | **yes** | env or encrypted storage only | `CertificateProviderInterface`, every call |
+| `providers.issuer_registry`, `chain_administration.access_checker` | service id | null | no | yes (container build) | — |
 
 ### Record completeness (AEAT validations)
 

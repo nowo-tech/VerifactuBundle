@@ -4,6 +4,7 @@ validation:
   issuer_nif:
     invalid: 'O NIF/CIF/NIE do emissor é inválido.'
     provider_mismatch: 'O número fiscal do emitente do registo não é o emitente desta aplicação (fornecedor do emitente).'
+    not_registered: 'O NIF do emitente do registo não está registado nesta aplicação (registo de emitentes).'
   invoice_series_number:
     empty: 'A série e o número da fatura não podem estar vazios.'
   issue_date:
@@ -49,3 +50,6 @@ validation:
       invalid: 'As linhas com autoliquidação (S2) precisam de taxa 0 e imposto 0 e não são admitidas em faturas F2 nem R5.'
     not_taxed:
       invalid: 'As linhas não sujeitas (N1, N2) e isentas não levam imposto: o montante do imposto deve ser 0 ou vazio.'
+    surcharge:
+      invalid: 'O recargo de equivalencia precisa da taxa (até 3 dígitos e 2 decimais) e do montante, e só é admitido em linhas de IVA sujeitas e não isentas (S1, imposto 01).'
+      rate_mismatch: 'A taxa do recargo de equivalencia não corresponde à taxa de IVA da linha (21 % → 5,2 ou 1,75; 10 % → 1,4; 4 % → 0,5).'

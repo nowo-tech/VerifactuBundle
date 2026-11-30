@@ -37,4 +37,10 @@ final class VerifactuEvents
      * HTTP or Server errors; IssuerSubmissionStalledEvent); at most once per `pause_seconds` while it lasts.
      */
     public const ISSUER_SUBMISSION_STALLED = 'nowo_verifactu.issuer_submission_stalled';
+
+    /**
+     * Chain administration (1.11, ChainAdministrationInterface): a reset or repair of an issuer's chain was done or
+     * refused, or an administration call was denied (ChainAdministeredEvent). Dispatched after the change committed.
+     */
+    public const CHAIN_ADMINISTERED = 'nowo_verifactu.chain_administered';
 }

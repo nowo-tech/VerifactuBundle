@@ -13,6 +13,8 @@ use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function in_array;
+use function is_numeric;
+use function number_format;
 
 /**
  * Validates AEAT business rules for billing records before hash/XML generation.
@@ -39,6 +41,20 @@ final class AeatBusinessRulesValidator
 
     /** ClaveRegimen values allowed with Impuesto 02 (IPSI, Ceuta and Melilla), validations v1.2.2 §15.6. */
     public const IPSI_REGIME_KEYS = ['01', '08', '11', '18', '19', '20'];
+
+    /**
+     * Recargo de equivalencia rates allowed for each IVA rate (Ley 37/1992 art. 161, and the temporary 5 %, 2 % and
+     * 7.5 % rates of 2023 – 2024); checked with `$strict` only.
+     */
+    public const SURCHARGE_RATES = [
+        '21.00' => ['5.20', '1.75'],
+        '10.00' => ['1.40'],
+        '7.50'  => ['1.00'],
+        '5.00'  => ['0.62'],
+        '4.00'  => ['0.50'],
+        '2.00'  => ['0.26'],
+        '0.00'  => ['0.00'],
+    ];
 
     private const RECTIFYING_TYPES   = ['R1', 'R2', 'R3', 'R4', 'R5'];
     private const WITHOUT_RECIPIENTS = ['F2', 'R5'];
@@ -140,6 +156,16 @@ final class AeatBusinessRulesValidator
     public function issuerMismatchErrors(): array
     {
         return [$this->translator->trans('validation.issuer_nif.provider_mismatch', [], 'NowoVerifactuBundle')];
+    }
+
+    /**
+     * The error returned when an issuer registry is configured and does not register the record's issuer NIF (1.11).
+     *
+     * @return list<string>
+     */
+    public function unregisteredIssuerErrors(): array
+    {
+        return [$this->translator->trans('validation.issuer_nif.not_registered', [], 'NowoVerifactuBundle')];
     }
 
     /**
@@ -275,7 +301,45 @@ final class AeatBusinessRulesValidator
             $keys[] = 'validation.tax_breakdown.not_taxed.invalid';
         }
 
-        return $keys;
+        return [...$keys, ...$this->surchargeErrors($breakdown, $taxType, $qualification, $exemption)];
+    }
+
+    /**
+     * Recargo de equivalencia (1.11, SuministroInformacion.xsd DetalleType): TipoRecargoEquivalencia (Tipo2.2) and
+     * CuotaRecargoEquivalencia (ImporteSgn12.2) together, only on a subject, non-exempt IVA line (S1, Impuesto 01 or
+     * none). With `$strict`, the RE rate must be the one of the line's IVA rate (SURCHARGE_RATES).
+     *
+     * @return list<string> translation keys
+     */
+    private function surchargeErrors(TaxBreakdown $breakdown, string $taxType, string $qualification, string $exemption): array
+    {
+        $rate   = trim((string) $breakdown->surchargeRate);
+        $amount = trim((string) $breakdown->surchargeAmount);
+        if ($rate === '' && $amount === '') {
+            return [];
+        }
+        if ($rate === '' || $amount === ''
+            || $exemption !== '' || !in_array($qualification, ['', 'S1'], true) || !in_array($taxType, ['', '01'], true)
+            || preg_match('/^\d{1,3}(\.\d{1,2})?$/D', $rate) !== 1 || !$this->isValidAmount($amount)
+        ) {
+            return ['validation.tax_breakdown.surcharge.invalid'];
+        }
+        $pairs = self::SURCHARGE_RATES[$this->percentKey($breakdown->taxRate)] ?? [];
+        if ($this->strict && !in_array($this->percentKey($rate), $pairs, true)) {
+            return ['validation.tax_breakdown.surcharge.rate_mismatch'];
+        }
+
+        return [];
+    }
+
+    /**
+     * A percentage as a two-decimal key ("5.2" and "5.20" are the same rate); '' when it is not a number.
+     */
+    private function percentKey(string $rate): string
+    {
+        $rate = trim($rate);
+
+        return is_numeric($rate) ? number_format((float) $rate, 2, '.', '') : '';
     }
 
     private function isZero(string $amount): bool

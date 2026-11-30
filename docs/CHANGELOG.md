@@ -37,6 +37,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Target 1.11.0 (minor, additive: nothing changes for a host that does not configure the new options).
+
+### Added
+
+- **Per-NIF issuer (`Provider\IssuerRegistryInterface`, `providers.issuer_registry`).** A host registers several
+  issuers; each record is resolved by its own issuer NIF on every call: name, AEAT environment (sandbox or production per
+  issuer), NumeroInstalacion and the NIF its certificate must identify come from that issuer's `Model\IssuerProfile`.
+  A NIF the registry does not know is refused (`validation.issuer_nif.not_registered`), also after a
+  `BEFORE_BILLING_RECORD_GENERATION` listener changed it; a registry answering with another NIF's profile is not
+  trusted. Each issuer keeps its own hash chain, lock and environment. `Provider\InMemoryIssuerRegistry` serves a fixed
+  list. Without a registry (the default) the bundle is unchanged: one issuer, one environment, one certificate setting.
+- **Wrong-issuer certificate refused (`Certificate\CertificateHolderVerifier`).** With a registry, the SOAP client and
+  the XAdES signer check that the certificate `CertificateProviderInterface` returns for a NIF identifies that issuer
+  (or the `certificateHolderNif` its profile declares, for a representative's certificate): subject serialNumber,
+  organizationIdentifier, UID and the NIF tokens of the common name, check characters validated. Otherwise
+  `Exception\IssuerCertificateMismatchException` before anything is signed or transmitted; the batch submitter puts the
+  claimed records back untouched. Certificates stay secrets: from env or the host's encrypted storage, never logged.
+- **Recargo de equivalencia.** `TaxBreakdown` gains `surchargeRate` (TipoRecargoEquivalencia) and `surchargeAmount`
+  (CuotaRecargoEquivalencia), rendered per DetalleDesglose in the AEAT schema order only when set. Validated: both or
+  neither, only on subject, non-exempt IVA lines (S1, Impuesto 01 or none), AEAT formats; with `validation.strict` the
+  RE rate must be the one of the line's IVA rate (`AeatBusinessRulesValidator::SURCHARGE_RATES`).
+- **`Exception\RetryableUnitExceptionInterface`**, implemented by `ChainTransactionLostException`, which also gains
+  `find()`. It is only thrown before anything reaches the AEAT and while nothing of the unit can commit, so a host retry
+  policy may replay the whole unit automatically (docs/CONCURRENCY.md, "Retries and replays").
+- **Chain administration (`Administration\ChainAdministrationInterface`).** `head()`, `verify()`, `resetChain()` (a
+  compare-and-set on the expected head, under the issuer's chain lock) and `repairSubmittedRecord()`
+  (`persistSubmittedRecord()` behind the port). Every call asks the host's
+  `ChainAdministrationAccessCheckerInterface` (`chain_administration.access_checker`; default: deny everything); writes
+  refuse to run inside an open transaction and dispatch `VerifactuEvents::CHAIN_ADMINISTERED`
+  (`Event\ChainAdministeredEvent`: action, issuer, outcome, head before / after, reason) after their commit; denials
+  are audited too.
+- **Recipient redaction (`Redaction\RecipientRedactor`).** Recipient names, NIFs and foreign ids the AEAT (fault
+  strings, DescripcionErrorRegistro, raw body) or libxml (XSD errors) echo are replaced by `[redacted]` before they reach
+  a log line, an event, the record store, a returned error or an exception message.
+
 ### Changed
 
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a

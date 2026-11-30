@@ -21,13 +21,22 @@ use Throwable;
  * RetryableException), or null when the head read returned another head.
  *
  * Inside Doctrine's Connection::transactional() on MySQL / MariaDB, its rollBack() finds no open transaction and throws
- * NoActiveTransaction with this exception as its previous one: look for it along getPrevious().
+ * NoActiveTransaction with this exception as its previous one: look for it along getPrevious() (find()).
+ *
+ * Retryable (1.11, RetryableUnitExceptionInterface): it is only ever thrown BEFORE anything was sent to the AEAT and
+ * while nothing of the unit can commit (after the AEAT request, a lost head becomes SubmittedRecordNotCommittedException,
+ * which is never retryable), so a host retry policy may replay the whole unit automatically. Make the unit itself
+ * idempotent with the AEAT: chain inside it with process($record) (no submitToAeat), and send with the batch submitter,
+ * whose claim token and Huella keep a replayed submission from registering twice.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
  */
-final class ChainTransactionLostException extends RuntimeException
+final class ChainTransactionLostException extends RuntimeException implements RetryableUnitExceptionInterface
 {
+    /** Most previous exceptions find() walks (a cycle-safe bound). */
+    private const MAX_DEPTH = 32;
+
     /**
      * Wraps the database error that ended the transaction (null when the head read returned another head).
      *
@@ -43,5 +52,22 @@ final class ChainTransactionLostException extends RuntimeException
             0,
             $previous,
         );
+    }
+
+    /**
+     * This exception, found in the failure or along its getPrevious() chain (Connection::transactional() wraps it in
+     * NoActiveTransaction on MySQL / MariaDB); null when the failure does not carry it.
+     */
+    public static function find(Throwable $failure): ?self
+    {
+        $current = $failure;
+        for ($depth = 0; $current instanceof Throwable && $depth < self::MAX_DEPTH; ++$depth) {
+            if ($current instanceof self) {
+                return $current;
+            }
+            $current = $current->getPrevious();
+        }
+
+        return null;
     }
 }

@@ -76,6 +76,9 @@ VerifactuBundle builds Spanish Veri*Factu billing records (registros de facturac
 | Deserialization of untrusted data | No | No `unserialize()`; value objects are built from typed constructors. |
 | Path traversal | Low | The only file paths are the certificate path from configuration (operator) and the shipped XSD files. |
 | Command injection | No | No subprocess or shell execution. |
+| Record signed or sent with another issuer's certificate (multi-issuer host, tenant mix-up) | Yes (1.11, issuer registry) | The registry refuses unregistered NIFs; the SOAP client and the signer check that the certificate subject (serialNumber, organizationIdentifier, UID, common-name NIF tokens with valid check characters) identifies the issuer or its declared certificate holder, and refuse otherwise before signing or transmitting (`IssuerCertificateMismatchException`, message without NIFs). Without a registry the host's certificate provider stays the authorization point, as before. |
+| Recipient personal data in logs, events, stored errors or exception messages | Yes (AEAT and libxml echo field values) | `RecipientRedactor` (1.11) replaces every recipient name, NIF and foreign id (as is or XML-escaped, case-insensitively) with `[redacted]` in AEAT error texts (single and batch answers, raw bodies, line descriptions) and XSD errors before they are logged, stored, dispatched or returned; a canary test checks every output. Events that carry the record itself keep it (their payload). |
+| Chain reset / repair by an unauthorised caller | Yes (1.11, `ChainAdministrationInterface`) | Every call asks the host's `ChainAdministrationAccessCheckerInterface` (default: deny all); resets are a compare-and-set under the chain lock; every write and every denial is audited (`CHAIN_ADMINISTERED`) after its commit. The console commands stay operator tools. |
 | Cross-request state leaks (FrankenPHP worker) | Low | The in-memory repository is cleared at the start of every main request and on `kernel.reset`; see [FRANKENPHP-WORKER-AUDIT.md](FRANKENPHP-WORKER-AUDIT.md). |
 | Table name collisions in a shared database | Low | `doctrine.table_prefix` namespaces the bundle table (REQ-ORM-002). |
 
@@ -103,7 +106,9 @@ VerifactuBundle builds Spanish Veri*Factu billing records (registros de facturac
 ## Logging
 
 - The bundle logs through an optional PSR-3 `LoggerInterface` only: `InMemoryHashChainRepository` logs a warning with the issuer NIF only when the non-persistent storage is used outside debug.
-- It never logs certificate passwords, private keys, certificate contents or SOAP payloads. The AEAT raw response is returned to the caller (`raw_response`) and is not logged by the bundle; hosts that log it must treat it as containing personal and tax data (NIF, names, amounts).
+- It never logs certificate passwords, private keys, certificate contents or SOAP payloads, and (1.11) never the
+  recipients' names, NIFs or foreign ids: AEAT error texts and XSD errors are redacted (`RecipientRedactor`) before
+  they are logged, stored, dispatched or returned. The AEAT raw response is returned to the caller (`raw_response`) and is not logged by the bundle; hosts that log it must treat it as containing personal and tax data (NIF, names, amounts).
 - Console commands print validation errors and AEAT error messages to the operator only.
 
 ## Dependencies and updates
