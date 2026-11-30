@@ -4,6 +4,10 @@ validation:
   issuer_nif:
     invalid: 'Le NIF/CIF/NIE de l''émetteur est invalide.'
     provider_mismatch: 'L''identifiant fiscal de l''émetteur de l''enregistrement n''est pas l''émetteur de cette application (fournisseur d''émetteur).'
+    not_registered: 'Le NIF de l''émetteur de l''enregistrement n''est pas enregistré dans cette application (registre des émetteurs).'
+  issuer_name:
+    profile_mismatch: 'Le nom de l''émetteur de l''enregistrement diffère du nom enregistré de son émetteur (registre des émetteurs).'
+    profile_missing: 'Le registre des émetteurs n''a pas de nom pour l''émetteur de l''enregistrement : enregistrez le nom de l''émetteur.'
   invoice_series_number:
     empty: 'La série et le numéro de facture ne peuvent pas être vides.'
   issue_date:
@@ -49,3 +53,6 @@ validation:
       invalid: 'Les lignes en autoliquidation (S2) exigent un taux 0 et une taxe 0, et sont interdites sur les factures F2 et R5.'
     not_taxed:
       invalid: 'Les lignes non assujetties (N1, N2) et exonérées ne portent pas de taxe : le montant de taxe doit être 0 ou vide.'
+    surcharge:
+      invalid: 'Le recargo de equivalencia exige le taux (jusqu''à 3 chiffres et 2 décimales) et le montant, et n''est admis que sur les lignes de TVA assujetties et non exonérées (S1, impôt 01).'
+      rate_mismatch: 'Le taux du recargo de equivalencia ne correspond pas au taux de TVA de la ligne (21 % → 5,2 ou 1,75 ; 10 % → 1,4 ; 4 % → 0,5).'

@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 1.11.0](#to-1110)
 - [To 1.10.2](#to-1102)
 - [To 1.10.1](#to-1101)
 - [To 1.10.0](#to-1100)
@@ -39,6 +40,41 @@
 - [From 1.0.7 to 1.0.8](#from-107-to-108)
 
 ## Unreleased
+
+## To 1.11.0
+
+From **1.10.x**:
+
+```bash
+composer update nowo-tech/verifactu-bundle
+```
+
+No configuration, schema or code change is needed: every addition is opt-in and the default configuration produces
+the same records, XML, hashes and SOAP envelopes as 1.10.
+
+- **Several issuers (optional).** Implement `Provider\IssuerRegistryInterface` (one `Model\IssuerProfile` per NIF:
+  name, `AeatEnvironment`, optional NumeroInstalacion and certificate holder) and set
+  `nowo_verifactu.providers.issuer_registry` to its service id. Then records of unregistered NIFs are refused, each
+  issuer is chained, stored and sent in its own environment, and a certificate that does not identify its issuer is
+  refused. With a registry the record's NIF is trimmed and upper-cased, every profile must have a name, and the
+  record's name must be the profile's (or empty);
+  without one, NIFs and names are written exactly as before. Return certificates per NIF from your `providers.certificate` (env paths or your encrypted storage; never
+  plain database columns, never logged). A registry counts as "may be production": the container then requires a
+  persistent chain (`hash_chain.storage: doctrine` or `hash_chain.repository`) when it can submit. An issuer that moves
+  from the sandbox to production starts a new chain: reset its head first (`nowo:verifactu:reset-chain` or
+  `ChainAdministrationInterface::resetChain()`).
+- **Recargo de equivalencia (optional).** Pass `surchargeRate` and `surchargeAmount` to `TaxBreakdown` (named
+  arguments; they are the last two). CuotaTotal stays yours: include the RE amounts in it as your invoice does.
+- **Retries.** `ChainTransactionLostException` now implements `Exception\RetryableUnitExceptionInterface`. A retry
+  policy that catches the marker, rolls back when a transaction is still active and replays the whole unit is safe
+  only for a unit whose `process()` calls do not use `submitToAeat: true`: the guarantee is per call (the failing call
+  sent nothing), and an earlier call of the unit with `submitToAeat: true` would be sent again. Code that already caught `ChainTransactionLostException` keeps working.
+- **Chain administration (optional).** `ChainAdministrationInterface` denies everything until you alias your checker
+  with `nowo_verifactu.chain_administration.access_checker`. The console commands are unchanged.
+- **Redaction.** AEAT error texts (`submission.errors`, `AeatBatchResponse::$failure`, line descriptions, stored
+  `submission_error`, and in `raw_response` the DescripcionErrorRegistro and faultstring texts) and XSD errors no longer
+  contain the recipients' names, NIFs or foreign ids: `[redacted]` stands in their place (free texts are also
+  entity-decoded). If you parsed those values out of the AEAT text, read them from the record.
 
 ## To 1.10.2
 

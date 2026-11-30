@@ -37,8 +37,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Target 1.11.0 (minor, additive: nothing changes for a host that does not configure the new options).
+
+### Added
+
+- **Per-NIF issuer (`Provider\IssuerRegistryInterface`, `providers.issuer_registry`).** A host registers several
+  issuers; each record is resolved by its own issuer NIF on every call: name, AEAT environment (sandbox or production per
+  issuer), NumeroInstalacion and the NIF its certificate must identify come from that issuer's `Model\IssuerProfile`.
+  A NIF the registry does not know is refused (`validation.issuer_nif.not_registered`), also after a
+  `BEFORE_BILLING_RECORD_GENERATION` listener changed it; a registry answering with another NIF's profile is not
+  trusted. With a registry the NIF is trimmed and upper-cased, the profile's name is applied after the listeners (a
+  record whose own name differs is refused: `validation.issuer_name.profile_mismatch`; a profile without a name is
+  refused: `validation.issuer_name.profile_missing`), and the SOAP Cabecera takes the profile's name. Each issuer keeps its own hash chain, lock and environment. `Provider\InMemoryIssuerRegistry` serves a fixed
+  list. Without a registry (the default) the bundle is unchanged: one issuer, one environment, one certificate setting.
+- **Wrong-issuer certificate refused (`Certificate\CertificateHolderVerifier`).** With a registry, the SOAP client and
+  the XAdES signer check that the certificate `CertificateProviderInterface` returns for a NIF identifies that issuer
+  (or the `certificateHolderNif` its profile declares): the organizationIdentifier (and the common-name `(R: …)` entity)
+  when present, else the person's serialNumber / UID, else the common-name tokens; a representative's own NIF only when
+  named as holder; `IDCES-` / `VATES-` / `ES` prefixes only; check characters validated; no CA or trust-chain check.
+  Otherwise `Exception\IssuerCertificateMismatchException` before anything is signed or transmitted, and with
+  `submitToAeat: true` before the record is chained (`Client\IssuerCertificateCheckInterface`); the batch submitter puts
+  the claimed records back untouched. Certificates stay secrets: from env or the host's encrypted storage, never logged.
+- **Recargo de equivalencia.** `TaxBreakdown` gains `surchargeRate` (TipoRecargoEquivalencia) and `surchargeAmount`
+  (CuotaRecargoEquivalencia), rendered per DetalleDesglose in the AEAT schema order only when set. Validated: both or
+  neither, only on subject, non-exempt IVA lines (S1, Impuesto 01 or none), AEAT formats; with `validation.strict` the
+  RE rate must be the one of the line's IVA rate (`AeatBusinessRulesValidator::SURCHARGE_RATES`).
+- **`Exception\RetryableUnitExceptionInterface`**, implemented by `ChainTransactionLostException`, which also gains
+  `find()`. Per `process()` call it is only thrown before that call reached the AEAT and while nothing of the unit can
+  commit; a unit whose calls do not use `submitToAeat: true` may be replayed automatically (docs/CONCURRENCY.md,
+  "Retries and replays").
+- **Chain administration (`Administration\ChainAdministrationInterface`).** `head()`, `verify()`, `resetChain()` (a
+  compare-and-set on the expected head, under the issuer's chain lock) and `repairSubmittedRecord()`
+  (`persistSubmittedRecord()` behind the port). Every call asks the host's
+  `ChainAdministrationAccessCheckerInterface` (`chain_administration.access_checker`; default: deny everything); writes
+  refuse to run inside an open transaction and dispatch `VerifactuEvents::CHAIN_ADMINISTERED`
+  (`Event\ChainAdministeredEvent`: action, issuer, outcome, head before / after, reason) after their commit; denials
+  are audited too.
+- **Recipient redaction (`Redaction\RecipientRedactor`).** Recipient names, NIFs and foreign ids the AEAT (fault
+  strings, DescripcionErrorRegistro) or libxml (XSD errors) echo are replaced by `[redacted]` before they reach a log
+  line, an event, the record store, a returned error or an exception message; the match tolerates case, whitespace,
+  accents (also NFD), soft hyphens, character references and truncation, scales to 1000-record batches (patterns of
+  20 values, compiled once per call), fails closed when a pattern cannot run, and raw AEAT bodies change only inside
+  DescripcionErrorRegistro and faultstring.
+
 ### Changed
 
+- CI: Symfony 8.2 cells (PHP 8.4 and 8.5) in the test matrix.
+- Demo: Symfony 8.2 (`demo/symfony8`: `extra.symfony.require` 8.2.*, Symfony constraints ^8.2 / 8.2.*, lock refreshed;
+  the security-csrf 8.2 recipe adds `config/packages/csrf_protection.yaml`). Demo only, no bundle change.
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
   PHP 8.6 cell and a Symfony 8.2 cell (both stable, no allowed failures).
 

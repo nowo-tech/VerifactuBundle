@@ -2,9 +2,9 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/verifactu-bundle`  
-**Last audited**: 2026-11-27 (125/125 re-verified, no src change since 2026-11-22)
+**Last audited**: 2026-11-30 (139/139; 1.11.0 adds 14 files: issuer registry, certificate holder check, chain administration, retryable marker, recipient redaction)
 
-Every production artifact under `src/` is mapped below (125/125; audit: `git ls-files src | wc -l`).
+Every production artifact under `src/` is mapped below (139/139; audit: `git ls-files src | wc -l`).
 
 ## Bundle & DI
 
@@ -28,6 +28,7 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Model/Amount.php` | The one amount string used in XML, fingerprint and QR | FR-HASH-001, FR-XML-001, FR-QR-001 |
 | `Model/AeatEnvironment.php` | `sandbox` / `production` enum used everywhere | FR-PROV-001 |
 | `Model/IssuerIdentity.php` | Issuer (obligado a expedir) NIF and name for one call | FR-PROV-001 |
+| `Model/IssuerProfile.php` | One registered issuer: name, AEAT environment, NumeroInstalacion, certificate holder (1.11) | FR-ISSUER-001, FR-CERT-003 |
 | `Model/SoftwareIdentity.php` | SistemaInformatico block (producer + installation) | FR-PROV-001, FR-XML-001 |
 | `Model/Recipient.php` | Invoice recipient (NIF or IDOtro) | FR-XML-001, FR-VAL-001 |
 | `Model/RectifiedInvoice.php` | IDFacturaAR of a rectified / substituted invoice | FR-XML-001 |
@@ -82,6 +83,7 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Client/AeatSubmissionClientInterface.php` | Submission contract | FR-CLIENT-001 |
 | `Client/NullAeatSubmissionClient.php` | Dev null client | FR-CLIENT-001 |
 | `Client/SoapAeatSubmissionClient.php` | Production SOAP client | FR-CLIENT-002 |
+| `Client/IssuerCertificateCheckInterface.php` | Certificate check before chaining a record that will be sent (1.11, ZFS-L4) | FR-CERT-003 |
 | `Client/SoapEnvelopeBuilder.php` | SOAP envelope | FR-CLIENT-002 |
 | `Client/AeatEndpointResolver.php` | Endpoint resolution | FR-CLIENT-002 |
 | `Client/CurlSoapTransport.php` | mTLS transport | FR-CLIENT-002 |
@@ -101,6 +103,7 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Certificate/CertificateProviderInterface.php` | Runtime certificate per issuer NIF | FR-CERT-002 |
 | `Certificate/ConfigCertificateProvider.php` | Default provider from `aeat.certificate_path` | FR-CERT-002 |
 | `Certificate/TemporaryCertificateFile.php` | Temp-file fallback for cURL builds without in-memory certificates | FR-CERT-002 |
+| `Certificate/CertificateHolderVerifier.php` | NIFs a certificate subject identifies; refuses a wrong-issuer certificate (1.11) | FR-CERT-003 |
 
 ## Storage
 
@@ -143,6 +146,22 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Event/IssuerSubmissionPausedEvent.php` | Once per pause of an issuer | FR-BATCH-002, FR-FLOW-001 |
 | `Event/IssuerSubmissionStalledEvent.php` | AEAT gave no answer to two submissions in a row | FR-BATCH-002 |
 | `Service/ChainVerifier.php` | Walks and checks the stored chain of an issuer | FR-VERIFY-001 |
+| `Event/ChainAdministeredEvent.php` | Audit of a chain reset / repair / denial, after its commit (1.11) | FR-ADMIN-001 |
+
+## Chain administration
+
+| Source file | Spec section | Requirement IDs |
+| --- | --- | --- |
+| `Administration/ChainAdministrationInterface.php` | Inspect, verify, reset and repair issuer chains (1.11) | FR-ADMIN-001 |
+| `Administration/ChainAdministration.php` | Default: access check, chain lock, audit after commit | FR-ADMIN-001, FR-VERIFY-001 |
+| `Administration/ChainAdministrationAccessCheckerInterface.php` | Host access-checker port | FR-ADMIN-001 |
+| `Administration/DenyAllChainAdministrationAccessChecker.php` | Default checker: deny every call | FR-ADMIN-001 |
+
+## Redaction
+
+| Source file | Spec section | Requirement IDs |
+| --- | --- | --- |
+| `Redaction/RecipientRedactor.php` | Removes recipient data from AEAT answers and XSD errors (1.11) | FR-REDACT-001 |
 
 ## CLI
 
@@ -193,6 +212,8 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Provider/ConfigSoftwareIdentityProvider.php` | Default: static `nowo_verifactu.software` | FR-PROV-001 |
 | `Provider/AeatEnvironmentProviderInterface.php` | AEAT environment at runtime | FR-PROV-001 |
 | `Provider/ConfigAeatEnvironmentProvider.php` | Default: static `aeat.environment` | FR-PROV-001 |
+| `Provider/IssuerRegistryInterface.php` | Several issuers, one profile per NIF (1.11) | FR-ISSUER-001 |
+| `Provider/InMemoryIssuerRegistry.php` | Registry over a fixed list of profiles | FR-ISSUER-001 |
 
 ## Batch submission & flow control
 
@@ -220,27 +241,32 @@ Every production artifact under `src/` is mapped below (125/125; audit: `git ls-
 | `Exception/ChainEnvironmentMismatchException.php` | Chain head belongs to another AEAT environment | FR-STORE-001, FR-PROV-001 |
 | `Exception/ChainTransactionLostException.php` | Database ended the host transaction while the chain lock ran | FR-STORE-001 |
 | `Exception/SubmittedRecordNotCommittedException.php` | AEAT received the record but its head will not commit with the host transaction (record + AEAT answer) | FR-PROC-001, FR-STORE-001 |
+| `Exception/RetryableUnitExceptionInterface.php` | Marker: the whole unit may be replayed (1.11) | FR-RETRY-001 |
+| `Exception/IssuerCertificateMismatchException.php` | Wrong-issuer or unreadable certificate, unregistered issuer (1.11) | FR-CERT-003 |
+| `Exception/ChainAdministrationAccessDeniedException.php` | Chain administration denied by the access checker (1.11) | FR-ADMIN-001 |
 
 ## Coverage summary
 
 | Category | Files | Mapped |
 | --- | ---: | ---: |
 | Bundle & DI | 5 | 5 |
-| Models | 25 | 25 |
+| Models | 26 | 26 |
 | Integration (Nowo ERP) | 2 | 2 |
 | Generators | 2 | 2 |
 | Validators | 3 | 3 |
 | QR | 2 | 2 |
-| AEAT clients | 10 | 10 |
-| Signing & certificates | 7 | 7 |
+| AEAT clients | 11 | 11 |
+| Signing & certificates | 8 | 8 |
 | Storage | 19 | 19 |
-| Processing & events | 13 | 13 |
+| Processing & events | 14 | 14 |
+| Chain administration | 4 | 4 |
+| Redaction | 1 | 1 |
 | CLI | 6 | 6 |
 | Twig | 1 | 1 |
 | Translations | 7 | 7 |
 | AEAT XSD schemas | 5 | 5 |
-| Runtime providers | 6 | 6 |
+| Runtime providers | 8 | 8 |
 | Batch submission & flow control | 6 | 6 |
 | Messenger | 2 | 2 |
-| Exceptions | 4 | 4 |
-| **Total production sources** | **125** | **125** |
+| Exceptions | 7 | 7 |
+| **Total production sources** | **139** | **139** |

@@ -4,6 +4,10 @@ validation:
   issuer_nif:
     invalid: 'Il codice fiscale del emittente (NIF/CIF/NIE) non è valido.'
     provider_mismatch: 'Il codice fiscale dell''emittente del record non è l''emittente di questa applicazione (provider dell''emittente).'
+    not_registered: 'Il NIF dell''emittente del record non è registrato in questa applicazione (registro degli emittenti).'
+  issuer_name:
+    profile_mismatch: 'Il nome dell''emittente del record è diverso dal nome registrato del suo emittente (registro degli emittenti).'
+    profile_missing: 'Il registro degli emittenti non ha un nome per l''emittente del record: registra il nome dell''emittente.'
   invoice_series_number:
     empty: 'La serie e il numero di fattura non possono essere vuoti.'
   issue_date:
@@ -49,3 +53,6 @@ validation:
       invalid: 'Le righe in inversione contabile (S2) richiedono aliquota 0 e imposta 0 e non sono ammesse sulle fatture F2 e R5.'
     not_taxed:
       invalid: 'Le righe non soggette (N1, N2) ed esenti non hanno imposta: l''importo dell''imposta deve essere 0 o vuoto.'
+    surcharge:
+      invalid: 'Il recargo de equivalencia richiede l''aliquota (fino a 3 cifre e 2 decimali) e l''importo, ed è ammesso solo su righe IVA soggette e non esenti (S1, imposta 01).'
+      rate_mismatch: 'L''aliquota del recargo de equivalencia non corrisponde all''aliquota IVA della riga (21 % → 5,2 o 1,75; 10 % → 1,4; 4 % → 0,5).'

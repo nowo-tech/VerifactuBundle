@@ -115,6 +115,12 @@ Symfony bundle for Spanish Veri*Factu (RD 1007/2023): SHA-256 hash chains, billi
 - **FR-BATCH-003**: With symfony/messenger, `SubmitPendingBillingRecords` + handler MUST send the next batch and schedule the following one.
 - **FR-FLOW-001**: AEAT flow control (TiempoEsperaEnvio) MUST be honoured across processes (`FlowControlInterface`, default `CacheFlowControl` on a shared PSR-6 pool).
 - **FR-VERIFY-001**: `ChainVerifier` MUST check positions, fingerprints and links of the stored chain of an issuer (`verify-chain`).
+- **FR-ISSUER-001** (1.11): With `providers.issuer_registry`, every record MUST be resolved by its own issuer NIF through `IssuerRegistryInterface` (`IssuerProfile`: name, AEAT environment, NumeroInstalacion, certificate holder) on every call; an unregistered NIF, or a profile of another NIF, MUST be refused before anything is chained; each issuer keeps its own chain, lock and environment. Without a registry the single-issuer behaviour MUST be unchanged.
+- **FR-CERT-003** (1.11): With an issuer registry, the SOAP client and the signer MUST refuse a certificate whose subject does not identify the issuer or its declared holder (`CertificateHolderVerifier`, `IssuerCertificateMismatchException`) before signing or transmitting, and before chaining a record `process(..., submitToAeat: true)` will send; the holder is the organizationIdentifier when present, a representative's own NIF only when the profile names it.
+- **FR-XML-002** (1.11): `TaxBreakdown::$surchargeRate` / `$surchargeAmount` MUST render TipoRecargoEquivalencia / CuotaRecargoEquivalencia in the DetalleDesglose XSD order, only when set, and be validated (both or neither, S1 IVA lines only, formats, strict RE rate per IVA rate).
+- **FR-RETRY-001** (1.11): `ChainTransactionLostException` MUST implement `RetryableUnitExceptionInterface` and be thrown only before the failing `process()` call reached the AEAT (a per-call guarantee), so a host may replay a whole unit whose `process()` calls do not use `submitToAeat: true`.
+- **FR-ADMIN-001** (1.11): `ChainAdministrationInterface` MUST check `ChainAdministrationAccessCheckerInterface` (default deny) on every call, run resets as a compare-and-set under the chain lock outside any caller transaction, and dispatch `ChainAdministeredEvent` after the commit (denials included).
+- **FR-REDACT-001** (1.11): Recipient names, NIFs and foreign ids MUST NOT reach logs, event texts, stored errors, returned errors or exception messages (`RecipientRedactor` over AEAT answers and XSD errors).
 
 ### CLI & Twig
 

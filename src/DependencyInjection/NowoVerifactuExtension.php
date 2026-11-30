@@ -6,6 +6,7 @@ namespace Nowo\VerifactuBundle\DependencyInjection;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use LogicException;
+use Nowo\VerifactuBundle\Administration\ChainAdministrationAccessCheckerInterface;
 use Nowo\VerifactuBundle\Certificate\CertificateProviderInterface;
 use Nowo\VerifactuBundle\Client\AeatSubmissionClientInterface;
 use Nowo\VerifactuBundle\Client\BatchAeatSubmissionClientInterface;
@@ -18,6 +19,7 @@ use Nowo\VerifactuBundle\Messenger\SubmitPendingBillingRecords;
 use Nowo\VerifactuBundle\Messenger\SubmitPendingBillingRecordsHandler;
 use Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface;
 use Nowo\VerifactuBundle\Provider\IssuerProviderInterface;
+use Nowo\VerifactuBundle\Provider\IssuerRegistryInterface;
 use Nowo\VerifactuBundle\Provider\SoftwareIdentityProviderInterface;
 use Nowo\VerifactuBundle\Repository\BillingRecordQueryInterface;
 use Nowo\VerifactuBundle\Repository\BillingRecordStoreInterface;
@@ -163,15 +165,18 @@ final class NowoVerifactuExtension extends Extension implements PrependExtension
     {
         $submitsToAeat = $config['aeat']['submission_client'] !== null || $this->hasCertificate($config);
 
-        // A runtime environment provider may switch to production at any time, so it counts as production here.
-        if (($config['aeat']['environment'] === 'production' || $config['providers']['aeat_environment'] !== null)
+        // A runtime environment provider (or an issuer registry, per issuer) may switch to production at any time, so it
+        // counts as production here.
+        if (($config['aeat']['environment'] === 'production' || $config['providers']['aeat_environment'] !== null || $config['providers']['issuer_registry'] !== null)
             && $submitsToAeat
             && $config['hash_chain']['repository'] === null
             && $config['hash_chain']['storage'] === 'memory'
         ) {
-            $source = $config['aeat']['environment'] === 'production'
-                ? 'nowo_verifactu.aeat.environment "production"'
-                : 'nowo_verifactu.providers.aeat_environment (it may return production at runtime)';
+            $source = match (true) {
+                $config['aeat']['environment'] === 'production'   => 'nowo_verifactu.aeat.environment "production"',
+                $config['providers']['aeat_environment'] !== null => 'nowo_verifactu.providers.aeat_environment (it may return production at runtime)',
+                default                                           => 'nowo_verifactu.providers.issuer_registry (an issuer may be in production)',
+            };
 
             throw new LogicException($source . ' submits records to the AEAT, but nowo_verifactu.hash_chain.storage is "memory" (request-scoped: every request would start a new hash chain). Set hash_chain.storage: doctrine or a persistent hash_chain.repository.');
         }
@@ -254,6 +259,16 @@ final class NowoVerifactuExtension extends Extension implements PrependExtension
 
         if ($config['providers']['certificate'] !== null) {
             $container->setAlias(CertificateProviderInterface::class, $config['providers']['certificate']);
+        }
+
+        // Multi-issuer mode (1.11) exists only when the host configures a registry: the processor, the SOAP client and
+        // the signer take it as an optional reference, so without this alias they behave exactly as before.
+        if ($config['providers']['issuer_registry'] !== null) {
+            $container->setAlias(IssuerRegistryInterface::class, $config['providers']['issuer_registry']);
+        }
+
+        if ($config['chain_administration']['access_checker'] !== null) {
+            $container->setAlias(ChainAdministrationAccessCheckerInterface::class, $config['chain_administration']['access_checker']);
         }
     }
 

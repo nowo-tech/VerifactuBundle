@@ -21,6 +21,7 @@ This bundle is **FrankenPHP worker mode friendly**, including when the kernel is
 - ✅ **Twig helpers**: `verifactu_qr_data_uri`, `verifactu_qr_url`, `verifactu_legend`
 - ✅ **Pluggable storage**: `HashChainRepositoryInterface` with in-memory and Doctrine backends
 - ✅ **Record log and read port**: optional record store plus `BillingRecordQueryInterface` (paged, filtered lists, counts, lookup by invoice) returning read-only views; bundle entities mapped by attributes, the shipped XML, or by your own mapping on any entity manager (`doctrine.register_mapping: false`)
+- ✅ **Several issuers**: optional issuer registry (one profile per NIF: name, AEAT environment, NumeroInstalacion, certificate holder), independent chains per NIF, wrong-issuer certificates refused, recargo de equivalencia, chain administration port with host access checker and audit events, recipient data redacted from logs and errors
 - ✅ **AEAT SOAP client**: mTLS submission to sandbox/production with client certificate
 - ✅ **Batch submission**: up to 1000 stored records per AEAT request in chain order, per-record answers, AEAT wait time (TiempoEsperaEnvio), idempotent retries, after-commit events, Messenger message and `nowo:verifactu:submit-pending`
 - ⚠️ **Record signing**: No-Veri*Factu modalidad with PKCS#12/PEM certificates — currently a plain enveloped XML-DSig signature, **not full XAdES** (see [CONFIGURATION.md](docs/CONFIGURATION.md#xades-signing-no-verifactu))

@@ -23,6 +23,8 @@ services:
             - '../../Certificate/TemporaryCertificateFile.php'
             - '../../Messenger/'
             - '../../Submission/'
+            # Never auto-aliased: an issuer registry turns multi-issuer mode on, so only a configured one is used.
+            - '../../Provider/InMemoryIssuerRegistry.php'
 
     Nowo\VerifactuBundle\Repository\HashChainRepositoryInterface:
         alias: Nowo\VerifactuBundle\Repository\InMemoryHashChainRepository
@@ -95,12 +97,14 @@ services:
             $certificateProvider: '@Nowo\VerifactuBundle\Certificate\CertificateProviderInterface'
             $environmentProvider: '@Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface'
             $issuerProvider: '@Nowo\VerifactuBundle\Provider\IssuerProviderInterface'
+            $issuerRegistry: '@?Nowo\VerifactuBundle\Provider\IssuerRegistryInterface'
 
     Nowo\VerifactuBundle\Signer\XadesBillingRecordSigner:
         arguments:
             $certificatePath: '%nowo_verifactu.aeat.certificate_path%'
             $certificatePassword: '%nowo_verifactu.aeat.certificate_password%'
             $certificateProvider: '@Nowo\VerifactuBundle\Certificate\CertificateProviderInterface'
+            $issuerRegistry: '@?Nowo\VerifactuBundle\Provider\IssuerRegistryInterface'
 
     Nowo\VerifactuBundle\Service\BillingRecordProcessor:
         arguments:
@@ -118,8 +122,21 @@ services:
             $environmentProvider: '@Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface'
             $defaultEnvironment: '%nowo_verifactu.aeat.environment%'
             $enforceProviderIssuer: '%nowo_verifactu.providers.issuer_enforced%'
+            $issuerRegistry: '@?Nowo\VerifactuBundle\Provider\IssuerRegistryInterface'
 
     Nowo\VerifactuBundle\Service\BillingRecordProcessorInterface: '@Nowo\VerifactuBundle\Service\BillingRecordProcessor'
+
+    Nowo\VerifactuBundle\Administration\ChainAdministrationAccessCheckerInterface:
+        alias: Nowo\VerifactuBundle\Administration\DenyAllChainAdministrationAccessChecker
+
+    Nowo\VerifactuBundle\Administration\ChainAdministration:
+        arguments:
+            $chainVerifier: '@?Nowo\VerifactuBundle\Service\ChainVerifier'
+            $logger: '@?logger'
+            $clock: '@?clock'
+
+    Nowo\VerifactuBundle\Administration\ChainAdministrationInterface:
+        alias: Nowo\VerifactuBundle\Administration\ChainAdministration
 
     Nowo\VerifactuBundle\Service\ChainVerifier:
         arguments:

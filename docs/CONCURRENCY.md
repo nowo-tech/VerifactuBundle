@@ -28,6 +28,9 @@ chain head never committed.
 - The chain is serialised **per issuer** with `SELECT … FOR UPDATE` on the issuer's chain row
   (`DoctrineHashChainRepository::withChainLock()`), inside the host's transaction when one is open (DBAL savepoint) or in
   a transaction of its own.
+- **Several issuers (1.11).** The lock, the head and the record log are keyed by the issuer NIF, so each issuer's chain
+  is independent: records of two NIFs chained in any order or at the same time never chain onto each other, and a lock
+  held on one issuer never makes another wait. With an issuer registry each issuer also keeps its own AEAT environment.
 - No connection is wrapped and no commit tracking is installed by the bundle (it does not need one: it answers no HTTP).
   It does not use transaction-doctrine's `DoctrineTransactionRunner::forHostEntityManager()`.
 
@@ -38,6 +41,7 @@ chain head never committed.
 | `BillingRecordProcessor::process()` / `processBatch()`: chain head + record log append | `withChainLock()`: its own transaction, or a savepoint inside the host's open transaction | Insert-if-absent of the issuer row (`ON CONFLICT DO NOTHING` / `ON DUPLICATE KEY UPDATE` no-op), then one `SELECT … FOR UPDATE` of the issuer row; the head passed to the chaining is the one read under the lock. The record position comes from a locking read; primary key (issuer, position) and unique (issuer, hash) are the last guard | Propagates the DBAL `RetryableException` (deadlock, lock-wait timeout, serialization failure). Inside a host transaction on MySQL / MariaDB, every retryable error (a deadlock, or a lock-wait timeout with `innodb_rollback_on_timeout` ON, ends the whole transaction) closes the connection and throws `ChainTransactionLostException` (previous: the DBAL error), with or without savepoints |
 | `HashChainRepositoryInterface::storeLastState()` / `storeLastHash()` called directly (deprecated hooks) | Caller's transaction, or autocommit | Keyed `UPDATE` of the issuer row (no read-modify-write unless `storeLastHash()`) | Propagates |
 | `nowo:verifactu:reset-chain` (`reset()`) | Autocommit, one `DELETE` | Single keyed statement | Propagates (command exits non-zero) |
+| `ChainAdministrationInterface::resetChain()` / `repairSubmittedRecord()` (1.11) | `withChainLock()`, its own transaction; refused (`LogicException`) inside the caller's transaction | Compare-and-set on the head read under the lock (reset), or the head check of `persistSubmittedRecord()` (repair) | Propagates the DBAL `RetryableException`; the audit event is dispatched only after the commit |
 | `markSubmitted()` after `process(..., submitToAeat: true)` | Caller's transaction, or autocommit | Keyed `UPDATE` by (issuer, hash) | Outside a transaction: contained in `store_errors`. Inside your transaction: a database failure throws `SubmittedRecordNotCommittedException` with the record and the AEAT answer (see [below](#submitted-record-not-committed)) |
 | Batch submitter claim: `claimNext()`, `claimRecord()`, `failRecord()`, `requeueFailed()`, `scheduleWakeUp()` | Inside the issuer's `withChainLock()` (the submitter refuses to run inside a host transaction); with `flow_control_scope: global` a shared lock row is taken first (fixed order, no cycle) | Row lock on the issuer row; the claim `UPDATE` only takes rows still `pending` (or with an expired claim) | Propagates the DBAL `RetryableException`: Messenger retry strategy, or the command exits non-zero; the records stay pending. A deadlock in the issuer lock nested in the global one closes the connection and comes out as the DBAL error itself (never `ChainTransactionLostException`: there is no host transaction); a lock-wait timeout there rolls back to the savepoint |
 | `markTransmitted()`, `releaseClaim()`, `parkClaim()`, `confirmSuspects()`, `resolveUnconfirmed()` | Autocommit, one statement | Compare-and-set on the claim token and status; counters are atomic (`n = n + 1`) | Propagates; an abandoned claim expires after `submission.claim_timeout` and is claimed again |
@@ -84,6 +88,17 @@ committed watermark, unique violation and connection loss not transient), and
 - **Retry the whole unit of work, never `process()` alone.** After a lock conflict inside your transaction, roll back
   and run your transaction again (your writes and `process()`). After `ChainTransactionLostException` the server already
   rolled back your transaction and the bundle closed the connection: run nothing more of the lost unit on it.
+- **`ChainTransactionLostException` is retryable (1.11), per `process()` call.** It implements
+  `Exception\RetryableUnitExceptionInterface`: the call that throws it sent nothing to the AEAT (after the AEAT request a
+  lost head becomes `SubmittedRecordNotCommittedException`, never retryable) and nothing of the host's transaction can
+  commit. It says nothing about earlier calls of the same unit: a unit is replay-safe only when none of its `process()`
+  calls uses `submitToAeat: true` (an earlier call would be sent again on the replay). For such a unit, a retry policy that
+  catches the marker (along `getPrevious()`, or `ChainTransactionLostException::find()`), rolls back when
+  `$connection->isTransactionActive()` and replays the whole unit is safe. transaction-doctrine's write unit replays it
+  on its own only when its previous exception is a lock conflict (deadlock, lock-wait timeout); a policy keyed on the
+  marker also covers the head-check case (no previous exception). To make the replay idempotent with the AEAT, keep
+  the unit free of AEAT I/O: `process($record)` in the unit, the batch submitter afterwards (claim token, Huella,
+  duplicate confirmation).
 - **`process()` is not idempotent**: each call chains a new record (the hash covers the generation time). Make your own
   unit idempotent with a natural key (for example a unique invoice number stored in the same transaction), so a replay
   of a unit that already committed is detected and answers the stored result. transaction-doctrine's
@@ -265,6 +280,11 @@ with DBAL's nesting level back to 0.
   database error after the AEAT submission throws `SubmittedRecordNotCommittedException` and `persistSubmittedRecord()`
   repairs the chain; a listener that swallows the error before the submission is caught by the head check
   (PostgreSQL).
+- `tests/Concurrency/MultiIssuerConcurrencyTest.php` (1.11; MySQL, MariaDB, PostgreSQL, with the issuer registry):
+  six processes chain records of two issuers interleaved, without and inside a host transaction (and one that reads
+  first): the chains never cross (no record of one NIF chains onto the other's), never fork, each verifies and stays in
+  its own AEAT environment; and while another process holds issuer A's chain row, issuer B chains at once and A waits.
+  The worker's retry policy keys on `RetryableUnitExceptionInterface`.
 - Every test session waits at most 15 seconds for a row lock (`ConcurrencyKernel::LOCK_WAIT_SECONDS`).
 - CI: the required "Chain concurrency" jobs run `tests/Concurrency` on MySQL 8.4, MariaDB 11.4 and PostgreSQL 17, on
   DBAL 4 and DBAL 3; "Dependency floor" runs the suites with the lowest allowed nowo-tech/transaction-* versions and

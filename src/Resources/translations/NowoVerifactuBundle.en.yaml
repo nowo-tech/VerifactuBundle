@@ -4,6 +4,10 @@ validation:
   issuer_nif:
     invalid: 'The issuer tax ID (NIF/CIF/NIE) is invalid.'
     provider_mismatch: 'The issuer tax ID of the record is not the issuer of this application (issuer provider).'
+    not_registered: 'The issuer tax ID of the record is not registered in this application (issuer registry).'
+  issuer_name:
+    profile_mismatch: 'The issuer name of the record differs from the registered name of its issuer (issuer registry).'
+    profile_missing: 'The issuer registry has no name for the issuer of the record: register the issuer''s name.'
   invoice_series_number:
     empty: 'The invoice series and number must not be empty.'
   issue_date:
@@ -49,3 +53,6 @@ validation:
       invalid: 'Reverse-charge (S2) lines need a 0 rate and a 0 tax, and are not allowed on F2 or R5 invoices.'
     not_taxed:
       invalid: 'Not subject (N1, N2) and exempt lines carry no tax: the tax amount must be 0 or empty.'
+    surcharge:
+      invalid: 'Recargo de equivalencia needs both the rate (up to 3 digits and 2 decimals) and the amount, and is only allowed on subject, non-exempt VAT lines (S1, tax 01).'
+      rate_mismatch: 'The recargo de equivalencia rate does not match the VAT rate of the line (21 % → 5.2 or 1.75, 10 % → 1.4, 4 % → 0.5).'

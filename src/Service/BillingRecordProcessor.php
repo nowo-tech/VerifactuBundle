@@ -11,6 +11,7 @@ use DOMElement;
 use InvalidArgumentException;
 use LogicException;
 use Nowo\VerifactuBundle\Client\AeatSubmissionClientInterface;
+use Nowo\VerifactuBundle\Client\IssuerCertificateCheckInterface;
 use Nowo\VerifactuBundle\Clock\GenerationTimestamp;
 use Nowo\VerifactuBundle\Event\AfterAeatSubmissionEvent;
 use Nowo\VerifactuBundle\Event\AfterBillingRecordGeneratedEvent;
@@ -29,13 +30,16 @@ use Nowo\VerifactuBundle\Model\BillingRecordBatchResult;
 use Nowo\VerifactuBundle\Model\BillingRecordResult;
 use Nowo\VerifactuBundle\Model\HashChainState;
 use Nowo\VerifactuBundle\Model\IssuerIdentity;
+use Nowo\VerifactuBundle\Model\IssuerProfile;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\SoftwareIdentity;
 use Nowo\VerifactuBundle\Provider\AeatEnvironmentProviderInterface;
 use Nowo\VerifactuBundle\Provider\ConfigIssuerProvider;
 use Nowo\VerifactuBundle\Provider\ConfigSoftwareIdentityProvider;
 use Nowo\VerifactuBundle\Provider\IssuerProviderInterface;
+use Nowo\VerifactuBundle\Provider\IssuerRegistryInterface;
 use Nowo\VerifactuBundle\Provider\SoftwareIdentityProviderInterface;
+use Nowo\VerifactuBundle\Redaction\RecipientRedactor;
 use Nowo\VerifactuBundle\Repository\BillingRecordStoreInterface;
 use Nowo\VerifactuBundle\Repository\HashChainRepositoryInterface;
 use Nowo\VerifactuBundle\Repository\LockableHashChainRepositoryInterface;
@@ -75,6 +79,10 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
      * The issuer and the software identity come from the providers on every process() call (a host can keep them in
      * its database); without providers (manual construction) the static arrays are used, as before 1.5.
      *
+     * With an issuer registry (1.11) every record is resolved by its own issuer NIF: a NIF the registry does not know is
+     * refused, and the profile gives the issuer name, the AEAT environment and the NumeroInstalacion of that issuer.
+     * Without one (the default) nothing changes: one issuer, one environment.
+     *
      * @param array<string, mixed> $issuerConfig
      * @param array<string, mixed> $softwareConfig
      * @param array<string, mixed> $installationConfig
@@ -101,6 +109,8 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         private readonly ?AeatEnvironmentProviderInterface $environmentProvider = null,
         private readonly string $defaultEnvironment = 'sandbox',
         private readonly bool $enforceProviderIssuer = false,
+        private readonly ?IssuerRegistryInterface $issuerRegistry = null,
+        private readonly RecipientRedactor $redactor = new RecipientRedactor(),
     ) {
     }
 
@@ -136,32 +146,39 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
     public function process(BillingRecord $record, bool $submitToAeat = false, bool $persistChainState = true): array
     {
         // Resolved once per call: the XML, the returned record and the SOAP Cabecera (through issuerName) agree.
-        $issuer   = $this->resolveIssuer();
-        $software = $this->resolveSoftwareIdentity();
-        if (trim($record->issuerNif) === '' && trim($issuer->nif) !== '') {
-            $record = $this->copy($record, issuerNif: $issuer->nif);
-        }
-        if ($record->issuerName === null && $issuer->name !== '') {
-            $record = $this->copy($record, issuerName: $issuer->name);
-        }
-        // With a host issuer provider, the provider is the authority: a record for another NIF (e.g. set by a user or
-        // another tenant) is refused, so it is never signed nor submitted with that issuer's certificate.
-        if ($this->enforceProviderIssuer && trim($issuer->nif) !== '' && strtoupper(trim($record->issuerNif)) !== strtoupper(trim($issuer->nif))) {
-            return ['record' => $record, 'errors' => $this->validator->issuerMismatchErrors()];
+        $issuer                  = $this->resolveIssuer();
+        $software                = $this->resolveSoftwareIdentity();
+        [$record, $issuerErrors] = $this->applyIssuer($record, $issuer);
+        if ($issuerErrors !== []) {
+            return ['record' => $record, 'errors' => $issuerErrors];
         }
 
         $beforeEvent = new BeforeBillingRecordGenerationEvent($record);
         $this->eventDispatcher->dispatch($beforeEvent, VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION);
         $record = $beforeEvent->getRecord();
 
-        // The AEAT environment of this call: the record is chained, stored and submitted for it.
-        $environment = $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->defaultEnvironment);
+        // With an issuer registry, the profile of the NIF the record carries now (a listener may have replaced it): its
+        // name is applied after the listeners, never the name of the issuer the record had before (ZFS-M1).
+        [$record, $profile, $profileErrors] = $this->applyProfile($record);
+        if ($profileErrors !== []) {
+            return ['record' => $record, 'errors' => $profileErrors];
+        }
+        $software = $this->softwareFor($software, $profile);
+
+        // The AEAT environment of this call (the issuer's, with a registry): the record is chained, stored and
+        // submitted for it.
+        $environment = $this->environmentFor($profile);
 
         // An empty generation time is stamped inside the chain lock, so FechaHoraHusoGenRegistro follows chain order.
         $stampInLock = trim($record->generatedAt) === '';
         $errors      = $this->validator->validate($stampInLock ? $this->copy($record, generatedAt: GenerationTimestamp::now($this->clock)) : $record);
         if ($errors !== []) {
             return ['record' => $record, 'errors' => $errors];
+        }
+        // With a registry, a record that will be sent has its certificate checked before it is chained: a wrong
+        // certificate (IssuerCertificateMismatchException) leaves the head where it was (ZFS-L4).
+        if ($submitToAeat && $profile instanceof IssuerProfile && $this->submissionClient instanceof IssuerCertificateCheckInterface) {
+            $this->submissionClient->assertIssuerCertificate($record->issuerNif);
         }
 
         // The lock passes the head it read with its locking read; a repository that passes nothing gets getLastState().
@@ -217,7 +234,8 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
                 $transactional->verifyHeadInTransaction($record->issuerNif, (string) $record->hash);
             }
 
-            $submission           = $this->submissionClient->submit($record);
+            // Recipient data the AEAT echoes in its error texts never reaches the result, the store or a listener.
+            $submission           = $this->redactor->redactSubmission($this->submissionClient->submit($record), $record);
             $result['submission'] = $submission;
             $storeError           = $this->recordSubmission($record, $submission, $persistChainState);
             if ($storeError instanceof Throwable) {
@@ -267,20 +285,20 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         $prepared = [];
         $errors   = [];
         foreach (array_values($records) as $index => $record) {
-            if (trim($record->issuerNif) === '' && trim($issuer->nif) !== '') {
-                $record = $this->copy($record, issuerNif: $issuer->nif);
-            }
-            if ($record->issuerName === null && $issuer->name !== '') {
-                $record = $this->copy($record, issuerName: $issuer->name);
-            }
-            if ($this->enforceProviderIssuer && trim($issuer->nif) !== '' && strtoupper(trim($record->issuerNif)) !== strtoupper(trim($issuer->nif))) {
-                $errors[$index] = $this->validator->issuerMismatchErrors();
+            [$record, $issuerErrors] = $this->applyIssuer($record, $issuer);
+            if ($issuerErrors !== []) {
+                $errors[$index] = $issuerErrors;
 
                 continue;
             }
             $beforeEvent = new BeforeBillingRecordGenerationEvent($record);
             $this->eventDispatcher->dispatch($beforeEvent, VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION);
-            $record       = $beforeEvent->getRecord();
+            [$record, , $profileErrors] = $this->applyProfile($beforeEvent->getRecord());
+            if ($profileErrors !== []) {
+                $errors[$index] = $profileErrors;
+
+                continue;
+            }
             $stampInLock  = trim($record->generatedAt) === '';
             $recordErrors = $this->validator->validate($stampInLock ? $this->copy($record, generatedAt: GenerationTimestamp::now($this->clock)) : $record);
             if ($recordErrors !== []) {
@@ -303,7 +321,9 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
             return ['records' => [], 'errors' => $errors];
         }
 
-        $environment = $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->defaultEnvironment);
+        $profile     = $this->issuerProfile($issuerNif);
+        $software    = $this->softwareFor($software, $profile);
+        $environment = $this->environmentFor($profile);
         $operation   = function (?HashChainState ...$locked) use ($prepared, $software, $environment, $issuerNif, $persistChainState): array {
             $head    = $locked === [] ? $this->hashChainRepository->getLastState($issuerNif) : $locked[0];
             $chained = [];
@@ -420,7 +440,8 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         $state     = new HashChainState($record->issuerNif, $record->invoiceSeriesNumber, $record->issueDate, $hash, $environment);
         $xsdErrors = $this->xsdValidator->validate($xml, $schemaType);
         if ($xsdErrors !== []) {
-            return ['record' => $record, 'errors' => $xsdErrors, 'state' => $state];
+            // libxml quotes the offending values: a recipient's name or NIF never leaves in an error message.
+            return ['record' => $record, 'errors' => $this->redactor->redactAll($xsdErrors, [$record]), 'state' => $state];
         }
 
         if ($this->shouldSign()) {
@@ -512,8 +533,11 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
         if (!$this->xmlDescribesRecord($record, $hash)) {
             throw new InvalidArgumentException('The record\'s XML does not describe this record (its own Huella, invoice id and previous Huella): pass the unchanged record of SubmittedRecordNotCommittedException.');
         }
-        $environment = $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->defaultEnvironment);
-        if ($record->environment !== $environment) {
+        $profile = $this->issuerProfile($record->issuerNif);
+        if ($this->issuerRegistry instanceof IssuerRegistryInterface && !$profile instanceof IssuerProfile) {
+            throw new InvalidArgumentException('The record\'s issuer is not registered in the issuer registry.');
+        }
+        if ($record->environment !== $this->environmentFor($profile)) {
             throw new InvalidArgumentException('The record\'s AEAT environment is not the configured one.');
         }
         $issuer = $this->resolveIssuer();
@@ -660,6 +684,110 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
     {
         return ($this->softwareIdentityProvider ?? new ConfigSoftwareIdentityProvider($this->softwareConfig, $this->installationConfig))
             ->getSoftwareIdentity();
+    }
+
+    /**
+     * Fills an empty issuer NIF (and name) from the issuer provider and applies `providers.issuer` enforcement, as
+     * before 1.11. With an issuer registry the name comes from the registered profile of the record's NIF instead (never
+     * the provider's: it may be another issuer's), and an unregistered NIF is refused.
+     *
+     * @return array{BillingRecord, list<string>} the record and its refusal errors (empty when accepted)
+     */
+    private function applyIssuer(BillingRecord $record, IssuerIdentity $issuer): array
+    {
+        if (trim($record->issuerNif) === '' && trim($issuer->nif) !== '') {
+            $record = $this->copy($record, issuerNif: $issuer->nif);
+        }
+        if ($this->issuerRegistry instanceof IssuerRegistryInterface) {
+            // Refused early when unregistered; the name is applied after the BEFORE_BILLING_RECORD_GENERATION listeners
+            // (applyProfile()), so a listener that changes the NIF never keeps the previous issuer's name.
+            if (!$this->issuerProfile($record->issuerNif) instanceof IssuerProfile) {
+                return [$record, $this->validator->unregisteredIssuerErrors()];
+            }
+        } elseif ($record->issuerName === null && $issuer->name !== '') {
+            $record = $this->copy($record, issuerName: $issuer->name);
+        }
+        // With a host issuer provider, the provider is the authority: a record for another NIF (e.g. set by a user or
+        // another tenant) is refused, so it is never signed nor submitted with that issuer's certificate.
+        if ($this->enforceProviderIssuer && trim($issuer->nif) !== '' && strtoupper(trim($record->issuerNif)) !== strtoupper(trim($issuer->nif))) {
+            return [$record, $this->validator->issuerMismatchErrors()];
+        }
+
+        return [$record, []];
+    }
+
+    /**
+     * With an issuer registry (after the BEFORE_BILLING_RECORD_GENERATION listeners): the record with its NIF trimmed and
+     * upper-cased (ZFS-I1; only with a registry, so single-issuer records keep their bytes), the profile of that NIF and
+     * the profile's name. A record without a name takes the profile's; a record whose name differs from the profile's is
+     * refused (validation.issuer_name.profile_mismatch), never guessed; a profile without a name is refused
+     * (validation.issuer_name.profile_missing). Without a registry: unchanged, no
+     * profile.
+     *
+     * @return array{BillingRecord, ?IssuerProfile, list<string>}
+     */
+    private function applyProfile(BillingRecord $record): array
+    {
+        if (!$this->issuerRegistry instanceof IssuerRegistryInterface) {
+            return [$record, null, []];
+        }
+        $nif = strtoupper(trim($record->issuerNif));
+        if ($nif !== $record->issuerNif) {
+            $record = $this->copy($record, issuerNif: $nif);
+        }
+        $profile = $this->issuerProfile($nif);
+        if (!$profile instanceof IssuerProfile) {
+            return [$record, null, $this->validator->unregisteredIssuerErrors()];
+        }
+        $name = trim($profile->name);
+        if ($name === '') {
+            // Without a registered name nothing could tell another issuer's name from this one's (ZFS-v-L1).
+            return [$record, $profile, $this->validator->issuerProfileNameMissingErrors()];
+        }
+        if ($record->issuerName !== null && trim($record->issuerName) !== $name) {
+            return [$record, $profile, $this->validator->issuerNameMismatchErrors()];
+        }
+
+        // The profile's name, trimmed, also when the record brought the same name with spaces (ZFS-v-I1).
+        return [$record->issuerName === $name ? $record : $this->copy($record, issuerName: $name), $profile, []];
+    }
+
+    /**
+     * The registered profile of the NIF; null without a registry, for an unknown NIF, or when the registry answers with
+     * a profile of another NIF (a provider is never trusted).
+     */
+    private function issuerProfile(string $issuerNif): ?IssuerProfile
+    {
+        $nif     = strtoupper(trim($issuerNif));
+        $profile = $nif === '' ? null : $this->issuerRegistry?->getIssuerProfile($nif);
+
+        return $profile instanceof IssuerProfile && $profile->normalizedNif() === $nif ? $profile : null;
+    }
+
+    /**
+     * The AEAT environment of the call: the issuer profile's, else the environment provider's or the configured one.
+     */
+    private function environmentFor(?IssuerProfile $profile): AeatEnvironment
+    {
+        return $profile->environment ?? $this->environmentProvider?->getEnvironment() ?? AeatEnvironment::fromValue($this->defaultEnvironment);
+    }
+
+    /**
+     * The software identity with the issuer's own NumeroInstalacion, when its profile has one.
+     */
+    private function softwareFor(SoftwareIdentity $software, ?IssuerProfile $profile): SoftwareIdentity
+    {
+        $installation = trim((string) $profile?->installationNumber);
+
+        return $installation === '' ? $software : new SoftwareIdentity(
+            $software->producerName,
+            $software->producerNif,
+            $software->name,
+            $software->id,
+            $software->version,
+            $installation,
+            $software->soloVerifactu,
+        );
     }
 
     /**

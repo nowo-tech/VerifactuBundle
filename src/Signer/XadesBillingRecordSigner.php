@@ -8,8 +8,12 @@ use DOMDocument;
 use DOMElement;
 use InvalidArgumentException;
 use Nowo\VerifactuBundle\Certificate\Certificate;
+use Nowo\VerifactuBundle\Certificate\CertificateHolderVerifier;
 use Nowo\VerifactuBundle\Certificate\CertificateLoader;
 use Nowo\VerifactuBundle\Certificate\CertificateProviderInterface;
+use Nowo\VerifactuBundle\Exception\IssuerCertificateMismatchException;
+use Nowo\VerifactuBundle\Model\IssuerProfile;
+use Nowo\VerifactuBundle\Provider\IssuerRegistryInterface;
 use RobRichards\XMLSecLibs\XMLSecurityDSig;
 use RobRichards\XMLSecLibs\XMLSecurityKey;
 use SensitiveParameter;
@@ -30,7 +34,9 @@ final class XadesBillingRecordSigner implements BillingRecordSignerInterface
      * Receives the certificate loader and the configured certificate path and password, or a certificate provider.
      *
      * With a provider, the certificate is asked on every signature for the issuer of the record (IDEmisorFactura /
-     * IDEmisorFacturaAnulada of the XML), and the static path is ignored.
+     * IDEmisorFacturaAnulada of the XML), and the static path is ignored. With an issuer registry (1.11) that issuer
+     * must be registered and the certificate must identify its expected holder, or nothing is signed
+     * (IssuerCertificateMismatchException).
      */
     public function __construct(
         private readonly CertificateLoader $certificateLoader,
@@ -38,6 +44,8 @@ final class XadesBillingRecordSigner implements BillingRecordSignerInterface
         #[SensitiveParameter]
         private readonly ?string $certificatePassword = null,
         private readonly ?CertificateProviderInterface $certificateProvider = null,
+        private readonly ?IssuerRegistryInterface $issuerRegistry = null,
+        private readonly CertificateHolderVerifier $holderVerifier = new CertificateHolderVerifier(),
     ) {
     }
 
@@ -51,6 +59,14 @@ final class XadesBillingRecordSigner implements BillingRecordSignerInterface
             : ($this->certificatePath === null || $this->certificatePath === '' ? null : Certificate::fromPath($this->certificatePath, $this->certificatePassword));
         if (!$certificate instanceof Certificate) {
             throw new InvalidArgumentException('A certificate path is required for XAdES signing.');
+        }
+        if ($this->issuerRegistry instanceof IssuerRegistryInterface) {
+            $nif     = strtoupper(trim($this->issuerOf($xml)));
+            $profile = $this->issuerRegistry->getIssuerProfile($nif);
+            if (!$profile instanceof IssuerProfile || $profile->normalizedNif() !== $nif) {
+                throw new IssuerCertificateMismatchException(IssuerCertificateMismatchException::REASON_UNKNOWN_ISSUER);
+            }
+            $this->holderVerifier->assertIdentifies($certificate, $profile);
         }
 
         $material = $this->certificateLoader->loadCertificate($certificate);

@@ -33,10 +33,12 @@ final class SoapEnvelopeBuilder
      * Builds the SOAP envelope (RegFactuSistemaFacturacion) that wraps the billing record XML.
      *
      * @param array<string, mixed> $issuerConfig
+     * @param string|null $issuerName the Cabecera NombreRazon of a registered issuer profile (1.11): wins over the
+     *                                record's name and the configuration when not empty
      */
-    public function buildSubmissionEnvelope(BillingRecord $record, array $issuerConfig): string
+    public function buildSubmissionEnvelope(BillingRecord $record, array $issuerConfig, ?string $issuerName = null): string
     {
-        return $this->buildBatchEnvelope([$record], $issuerConfig);
+        return $this->buildBatchEnvelope([$record], $issuerConfig, $issuerName);
     }
 
     /**
@@ -47,8 +49,10 @@ final class SoapEnvelopeBuilder
      *
      * @param list<BillingRecord> $records
      * @param array<string, mixed> $issuerConfig
+     * @param string|null $issuerName the Cabecera NombreRazon of a registered issuer profile (1.11): wins over the
+     *                                record's name and the configuration when not empty (ZFS-M1)
      */
-    public function buildBatchEnvelope(array $records, array $issuerConfig): string
+    public function buildBatchEnvelope(array $records, array $issuerConfig, ?string $issuerName = null): string
     {
         if ($records === [] || count($records) > self::MAX_RECORDS_PER_SUBMISSION) {
             throw new InvalidArgumentException(sprintf('An AEAT submission carries 1 to %d records, %d given.', self::MAX_RECORDS_PER_SUBMISSION, count($records)));
@@ -59,7 +63,7 @@ final class SoapEnvelopeBuilder
                 throw new InvalidArgumentException('All records of one AEAT submission must belong to the same issuer (Cabecera ObligadoEmision).');
             }
         }
-        $issuerName = (string) ($records[0]->issuerName ?? $issuerConfig['name'] ?? '');
+        $issuerName = $issuerName !== null && trim($issuerName) !== '' ? trim($issuerName) : (string) ($records[0]->issuerName ?? $issuerConfig['name'] ?? '');
 
         $envelope = '<?xml version="1.0" encoding="UTF-8"?>';
         $envelope .= '<soapenv:Envelope xmlns:soapenv="' . self::NS_SOAP . '" xmlns:sfLR="' . self::NS_LR . '" xmlns:sf="' . self::NS_SF . '">';

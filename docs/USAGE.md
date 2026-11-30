@@ -7,9 +7,11 @@
 - [Amounts: one string in the XML, the hash and the QR](#amounts-one-string-in-the-xml-the-hash-and-the-qr)
 - [Dates in Europe/Madrid](#dates-in-europemadrid)
 - [Issuer and software identity at runtime](#issuer-and-software-identity-at-runtime)
+- [Several issuers (per-NIF profiles)](#several-issuers-per-nif-profiles)
 - [Record store and chain verification](#record-store-and-chain-verification)
 - [List, count and look up records](#list-count-and-look-up-records)
 - [Batch submission to the AEAT](#batch-submission-to-the-aeat)
+- [Chain administration](#chain-administration)
 - [Complete records: recipients, rectifications, tax qualification](#complete-records-recipients-rectifications-tax-qualification)
 - [Hash only](#hash-only)
 - [QR in Twig](#qr-in-twig)
@@ -136,6 +138,68 @@ nowo_verifactu:
 
 A record passed with an empty `issuerNif` takes the provider's NIF; a record with its own NIF keeps it. The producer
 (`SistemaInformatico/NombreRazon` and `NIF`) is the company that makes the software, not the issuer.
+
+## Several issuers (per-NIF profiles)
+
+Since 1.11 a host can issue for several NIFs (one per organisation or tenant), each with its own name, AEAT
+environment, NumeroInstalacion and certificate. Implement `Provider\IssuerRegistryInterface` and set
+`providers.issuer_registry`:
+
+```php
+use Nowo\VerifactuBundle\Model\{AeatEnvironment, IssuerProfile};
+use Nowo\VerifactuBundle\Provider\IssuerRegistryInterface;
+
+final readonly class OrganisationIssuerRegistry implements IssuerRegistryInterface
+{
+    public function __construct(private OrganisationSettings $settings, private CurrentTenant $tenant) {}
+
+    public function getIssuerProfile(string $issuerNif): ?IssuerProfile
+    {
+        $organisation = $this->settings->findByNif($issuerNif);          // read on every call, never cached
+        if ($organisation === null || !$this->tenant->mayIssueFor($organisation)) {
+            return null;                                                  // refused: validation.issuer_nif.not_registered
+        }
+
+        return new IssuerProfile(
+            $organisation->nif(),
+            $organisation->legalName(),
+            $organisation->inProduction() ? AeatEnvironment::Production : AeatEnvironment::Sandbox,
+            $organisation->installationNumber(),                          // null = software identity's
+            $organisation->certificateHolderNif(),                        // null = the issuer itself
+        );
+    }
+}
+```
+
+```yaml
+nowo_verifactu:
+    providers:
+        issuer_registry: App\Verifactu\OrganisationIssuerRegistry
+        certificate: App\Verifactu\OrganisationCertificateProvider   # per NIF, from env or encrypted storage
+    hash_chain:
+        storage: doctrine
+```
+
+What changes with a registry:
+
+- every record is resolved by its own `issuerNif` (trimmed and upper-cased), after the
+  `BEFORE_BILLING_RECORD_GENERATION` listeners: the profile's name, environment and NumeroInstalacion. A record that
+  brings a name different from its profile's is refused (`validation.issuer_name.profile_mismatch`; surrounding spaces
+  are trimmed), and an unknown NIF is refused, before anything is chained;
+- each issuer has its own chain (head, record log, chain lock): two NIFs processed in any order, or at the same time,
+  never chain onto each other, and a lock on one never blocks the other;
+- the SOAP client sends each issuer's records with its own Cabecera (the profile's name), to its environment, and both
+  the client and the signer refuse a certificate that does not identify the issuer (`IssuerCertificateMismatchException`,
+  nothing sent). With `submitToAeat: true` the certificate is checked before the record is chained (clients that
+  implement `Client\IssuerCertificateCheckInterface`, as the bundle's SOAP client does), so a refusal leaves the chain
+  head where it was;
+- every profile needs a name (`validation.issuer_name.profile_missing` otherwise). A profile renamed after a record was
+  chained sends that record with the record's (old) name in its XML and the profile's (new) name in the Cabecera: chain
+  and send under the same name, or rename between submissions;
+- moving an issuer from the sandbox to production starts a new chain: reset its head
+  ([Chain administration](#chain-administration)) before its first production record.
+
+Without `providers.issuer_registry` nothing of this applies and the bundle behaves as in 1.10.
 
 ## Record store and chain verification
 
@@ -352,6 +416,24 @@ listener failure is logged and returned in `BatchSubmissionResult::$eventErrors`
 the wait time lives in the cache pool. The in-memory record store is request-scoped, so in production use
 `record_store.storage: doctrine` (or your own store implementing `Repository\SubmissionQueueInterface`).
 
+## Chain administration
+
+`Administration\ChainAdministrationInterface` (1.11, service `nowo_verifactu.service.chain_administration`) gives host
+code the administration of one issuer's chain: `head()`, `verify()` (needs a record store), `resetChain($nif,
+$expectedHead, $reason)` (only when the head is still `$expectedHead`, under the chain lock) and
+`repairSubmittedRecord($record, $submission)` (the repair of `SubmittedRecordNotCommittedException`). Every call asks
+your `ChainAdministrationAccessCheckerInterface` first; the default denies everything:
+
+```yaml
+nowo_verifactu:
+    chain_administration:
+        access_checker: App\Verifactu\VerifactuAdminAccessChecker   # isGranted(string $action, string $issuerNif): bool
+```
+
+Writes refuse to run inside your transaction (`LogicException`) and dispatch `VerifactuEvents::CHAIN_ADMINISTERED`
+(`ChainAdministeredEvent`: action, issuer, outcome `done` / `refused` / `denied`, head before / after, reason) after
+they committed; denied calls are audited the same way. Send it to your audit log from a listener.
+
 ## Complete records: recipients, rectifications, tax qualification
 
 The AEAT needs more than the totals for most invoices. All of these are optional constructor arguments of
@@ -382,6 +464,13 @@ new BillingRecord(
     rectifiedInvoices: [new RectifiedInvoice('89890001K', 'FAC-2026-001', '01-07-2026')],
 );
 // By substitution: rectificationType: 'S' plus rectificationAmount: new RectificationAmount($base, $tax)
+
+// Recargo de equivalencia (1.11): per breakdown line (the AEAT schema has no per-invoice-line RE); CuotaTotal includes it
+new BillingRecord(
+    RecordType::Alta, '89890001K', 'FAC-2026-101', '09-07-2026', 'F1', '26.20', '126.20', '',
+    taxBreakdown: [new TaxBreakdown('01', '21.00', '100.00', '21.00', '01', 'S1', surchargeRate: '5.2', surchargeAmount: '5.20')],
+    recipients: [Recipient::withNif('Comercio Minorista SL', 'B12345674')],
+);
 ```
 
 | AEAT element | Argument | Rule (validations v1.2.2, §3.1.3) |
@@ -393,6 +482,7 @@ new BillingRecord(
 | FechaOperacion | `operationDate` | When it differs from the issue date (item 7). |
 | ClaveRegimen | `TaxBreakdown::$regimeKey` or `xml.default_regime_key` | AEAT list L8A; rejected without it for IVA from 2027 (§15.6). |
 | CalificacionOperacion / OperacionExenta | `qualification` / `exemption` | One of them; S2 with rate and tax 0; N1, N2, E1 – E8 without rate nor tax (§15.4, §15.5). |
+| TipoRecargoEquivalencia / CuotaRecargoEquivalencia (1.11) | `surchargeRate` / `surchargeAmount` | Both or neither; only on S1 IVA lines (Impuesto 01 or none); with `strict`, the RE rate of the line's IVA rate (21 → 5.2 or 1.75, 10 → 1.4, 4 → 0.5). |
 
 Set `nowo_verifactu.validation.strict: true` to refuse F1 / F3 / R1 – R4 without recipients and R1 – R5 without
 TipoRectificativa before anything is chained. The element order and types follow the official
@@ -558,6 +648,10 @@ domain event when the AEAT answers, either map `$result['submission']` in the ad
 - `Repository\BillingRecordStoreInterface` via `record_store.service`, to keep the record log in your own persistence.
 - `Repository\BillingRecordQueryInterface` via `record_store.query` (1.10), the read port your lists and lookups use
   ([List, count and look up records](#list-count-and-look-up-records)).
+- `Provider\IssuerRegistryInterface` via `providers.issuer_registry` (1.11): several issuers, one profile per NIF
+  ([Several issuers](#several-issuers-per-nif-profiles)).
+- `Administration\ChainAdministrationAccessCheckerInterface` via `chain_administration.access_checker` (1.11): who
+  may inspect, verify, reset or repair a chain through `ChainAdministrationInterface`.
 - `Provider\IssuerProviderInterface` / `Provider\SoftwareIdentityProviderInterface` /
   `Provider\AeatEnvironmentProviderInterface` / `Certificate\CertificateProviderInterface` via `providers.*` (values
   kept in your database, resolved on every call; see [CONFIGURATION](CONFIGURATION.md#runtime-aeat-environment-and-certificate)).
@@ -578,7 +672,11 @@ domain event when the AEAT answers, either map `$result['submission']` in the ad
 - Retrying: outside a transaction of yours, retry `process()` on a DBAL `RetryableException`. Inside your transaction,
   roll back and retry the whole unit of work; on `ChainTransactionLostException` (MySQL / MariaDB deadlock) your
   transaction is already gone and the connection was closed, so run nothing more of it and start the unit of work again
-  ([CONFIGURATION](CONFIGURATION.md#hash-chain-persistence)).
+  ([CONFIGURATION](CONFIGURATION.md#hash-chain-persistence)). Since 1.11 it implements
+  `Exception\RetryableUnitExceptionInterface`: a generic retry policy (an issue participant replaying its unit) can
+  key on the marker. The guarantee is per `process()` call: a unit is replay-safe only when none of its calls uses
+  `submitToAeat: true` (chain in the unit, send with the batch submitter), otherwise the replay sends the earlier
+  records again.
 - `process(..., submitToAeat: true)` inside your transaction (logged as a warning): if your transaction rolls back after
   the AEAT received the record, the AEAT holds a record whose chain head is gone, and the next record forks the chain at
   the AEAT. The bundle throws `SubmittedRecordNotCommittedException` (with the record and the AEAT answer) when it

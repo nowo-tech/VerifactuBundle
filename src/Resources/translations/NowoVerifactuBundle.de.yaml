@@ -4,6 +4,10 @@ validation:
   issuer_nif:
     invalid: 'Die Steuer-ID des Ausstellers (NIF/CIF/NIE) ist ungültig.'
     provider_mismatch: 'Die Steuernummer des Ausstellers im Datensatz ist nicht der Aussteller dieser Anwendung (Aussteller-Provider).'
+    not_registered: 'Die Steuernummer des Ausstellers ist in dieser Anwendung nicht registriert (Ausstellerregister).'
+  issuer_name:
+    profile_mismatch: 'Der Ausstellername des Datensatzes weicht vom registrierten Namen seines Ausstellers ab (Ausstellerregister).'
+    profile_missing: 'Das Ausstellerregister hat keinen Namen für den Aussteller des Datensatzes: registrieren Sie den Namen.'
   invoice_series_number:
     empty: 'Serie und Rechnungsnummer dürfen nicht leer sein.'
   issue_date:
@@ -49,3 +53,6 @@ validation:
       invalid: 'Zeilen mit Steuerschuldumkehr (S2) brauchen Satz 0 und Steuer 0 und sind bei F2- und R5-Rechnungen nicht erlaubt.'
     not_taxed:
       invalid: 'Nicht steuerbare (N1, N2) und befreite Zeilen haben keine Steuer: der Steuerbetrag muss 0 oder leer sein.'
+    surcharge:
+      invalid: 'Der Recargo de equivalencia braucht den Satz (bis zu 3 Stellen und 2 Dezimalstellen) und den Betrag und ist nur auf steuerpflichtigen, nicht befreiten Mehrwertsteuerzeilen erlaubt (S1, Steuer 01).'
+      rate_mismatch: 'Der Satz des Recargo de equivalencia passt nicht zum Mehrwertsteuersatz der Zeile (21 % → 5,2 oder 1,75; 10 % → 1,4; 4 % → 0,5).'
