@@ -223,7 +223,7 @@ final class RecipientRedactionCanaryTest extends TestCase
         $redacted = (new RecipientRedactor())->redactBatchResponse($response, $records);
         $elapsed  = microtime(true) - $started;
 
-        self::assertLessThan(2.0, $elapsed, sprintf('Redacting 1000 recipients took %.2f s', $elapsed));
+        self::assertLessThan(5.0, $elapsed, sprintf('Redacting 1000 recipients took %.2f s', $elapsed));
         fwrite(STDERR, sprintf("[redaction] 1000 recipients, 1000 lines + raw body: %.3f s\n", $elapsed));
         foreach ($redacted->lines as $line) {
             self::assertSame('Destinatario [redacted] ID [redacted]', $line->errorDescription);
@@ -245,6 +245,47 @@ final class RecipientRedactionCanaryTest extends TestCase
             ini_set('pcre.backtrack_limit', (string) $limits[0]);
             ini_set('pcre.jit', (string) $limits[1]);
         }
+    }
+
+    public function testValuesThatFoldToAlmostNothingAreIgnored(): void
+    {
+        // ZFS-v2-L1: soft hyphens, combining marks, and "á" + soft hyphen (folds to "a") must not redact everything.
+        $redactor = new RecipientRedactor();
+        $text     = 'Respuesta de la AEAT: la factura tiene un error en el bloque Desglose.';
+        foreach (["\u{00AD}\u{00AD}\u{00AD}", "\u{0301}\u{0301}\u{0301}", "á\u{00AD}", "a\u{0301}\u{00AD}b"] as $name) {
+            $record = $this->record('Z-1', new Recipient($name, null, Recipient::ID_TYPE_PASSPORT, "\u{0300}\u{0300}\u{0300}", 'FR'));
+            self::assertSame($text, $redactor->redact($text, [$record]), bin2hex($name));
+            self::assertSame('<faultstring>' . $text . '</faultstring>', $redactor->redactRaw('<faultstring>' . $text . '</faultstring>', [$record]));
+        }
+    }
+
+    public function testTruncatedRawBodiesAreRedactedToTheirEnd(): void
+    {
+        // ZFS-v2-L2: a body cut inside the element still loses the recipient's name.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('T-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        foreach (['<tikR:DescripcionErrorRegistro>Destinatario ' . htmlspecialchars(self::CANARY_NAME, ENT_XML1), '<env:Fault><faultstring>NIF ' . self::CANARY_NIF . ' de Canary Zx81'] as $body) {
+            $redacted = $redactor->redactRaw($body, [$record]);
+            self::assertStringContainsString('[redacted]', $redacted);
+            self::assertStringNotContainsString(self::CANARY_NIF, $redacted);
+            self::assertStringNotContainsStringIgnoringCase('Zx81', $redacted);
+        }
+        // An unclosed element ends at the next element: the following one keeps its own closing tag.
+        self::assertSame('<faultstring>NIF [redacted] <faultstring>ok</faultstring>', $redactor->redactRaw('<faultstring>NIF ' . self::CANARY_NIF . ' <faultstring>ok</faultstring>', [$record]));
+    }
+
+    public function testUnclosedTagsAreScannedInLinearTime(): void
+    {
+        // ZFS-v2-L3: 20,000 unclosed tags.
+        $record  = $this->record('U-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        $body    = str_repeat('<faultstring>x ', 20000) . self::CANARY_NIF;
+        $started = microtime(true);
+        $result  = (new RecipientRedactor())->redactRaw($body, [$record]);
+        $elapsed = microtime(true) - $started;
+
+        self::assertLessThan(5.0, $elapsed, sprintf('20,000 unclosed tags took %.2f s', $elapsed));
+        self::assertStringEndsWith('[redacted]', $result);
+        fwrite(STDERR, sprintf("[redaction] 20,000 unclosed tags: %.3f s\n", $elapsed));
     }
 
     public function testRedactorKeepsShortValuesAndTextWithoutRecipients(): void

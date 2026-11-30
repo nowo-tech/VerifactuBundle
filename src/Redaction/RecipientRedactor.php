@@ -59,7 +59,9 @@ use const ENT_XML1;
  *
  * Free text (errors, failures, descriptions) is matched after its character references are decoded. A raw AEAT body
  * is changed only inside its DescripcionErrorRegistro and faultstring elements (ZFS-I3), so statuses, codes, CSV and the
- * issuer's own data stay byte for byte. Stateless.
+ * issuer's own data stay byte for byte (the texts of those two elements are rewritten, decoded and re-escaped); an
+ * element left open by a truncated body is redacted to the end of the body. Values that fold to fewer than MIN_LENGTH
+ * characters (soft hyphens, combining marks) are ignored. Stateless.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
@@ -255,8 +257,11 @@ final class RecipientRedactor
         if ($patterns === [] || $body === '') {
             return $body;
         }
-        // A self-closing element (<DescripcionErrorRegistro />) has no text and must not swallow its siblings (ZFS-v-I4).
-        $element = '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)(.*?)(<\/(?:[\w.-]+:)?\2>)/s';
+        // One forward scan: an element's text runs to its closing tag, to the next tag of these elements, or (a body cut
+        // inside the element) to the end of the body, so an unterminated tail is redacted too (ZFS-v2-L2) and unclosed
+        // tags never make the scan quadratic (ZFS-v2-L3). A self-closing element has no text and swallows nothing
+        // (ZFS-v-I4).
+        $element = '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)((?:(?!<\/?(?:[\w.-]+:)?(?:' . self::RAW_ELEMENTS . ')\b).)*)(<\/(?:[\w.-]+:)?\2>)?/s';
         if (@preg_match_all($element, $body, $matches) === false) {
             // Fails closed; the pattern is fixed and small, so only a PCRE resource failure could get here.
             return self::REDACTED; // @codeCoverageIgnore
@@ -269,7 +274,7 @@ final class RecipientRedactor
             static function (array $match) use ($texts, $redacted, &$index): string {
                 $i = $index++;
 
-                return $match[1] . ($redacted[$i] === $texts[$i] ? $match[3] : htmlspecialchars($redacted[$i], ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . $match[4];
+                return $match[1] . ($redacted[$i] === $texts[$i] ? $match[3] : htmlspecialchars($redacted[$i], ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . ($match[4] ?? '');
             },
             $body,
         );
@@ -321,6 +326,11 @@ final class RecipientRedactor
             $space   = false;
         }
         $count = count($units);
+        // MIN_LENGTH applies to what is left after folding: a value made of soft hyphens or combining marks (or "á­",
+        // which folds to "a") would otherwise redact every character of every text (ZFS-v2-L1).
+        if ($count < self::MIN_LENGTH) {
+            return null;
+        }
         if (!$truncated) {
             return implode('', $units);
         }
