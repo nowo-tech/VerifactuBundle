@@ -11,6 +11,7 @@ use Nowo\VerifactuBundle\Model\Recipient;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
 use function array_chunk;
+use function array_fill;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -18,6 +19,7 @@ use function array_slice;
 use function array_values;
 use function ceil;
 use function count;
+use function explode;
 use function html_entity_decode;
 use function htmlspecialchars;
 use function implode;
@@ -27,6 +29,7 @@ use function mb_convert_encoding;
 use function mb_str_split;
 use function mb_strlen;
 use function mb_strtolower;
+use function preg_match_all;
 use function preg_quote;
 use function preg_replace;
 use function preg_replace_callback;
@@ -112,9 +115,7 @@ final class RecipientRedactor
      */
     public function redactAll(array $texts, iterable $records): array
     {
-        $patterns = $this->patterns($records);
-
-        return $patterns === [] ? $texts : array_map(fn (string $text): string => $this->replace($text, $patterns), $texts);
+        return $this->replaceMany($texts, $this->patterns($records));
     }
 
     /**
@@ -163,10 +164,13 @@ final class RecipientRedactor
         if ($needles === []) {
             return $response;
         }
+        // Every description and the failure in one pass (ZFS-v-M1: each pattern runs once per answer, not per line).
+        $texts    = [...array_map(static fn (AeatRecordResponse $line): string => (string) $line->errorDescription, $response->lines), (string) $response->failure];
+        $redacted = $this->replaceMany($texts, $needles);
 
         return new AeatBatchResponse(
             $response->submissionStatus,
-            array_map(fn (AeatRecordResponse $line): AeatRecordResponse => new AeatRecordResponse(
+            array_map(static fn (AeatRecordResponse $line, int $index): AeatRecordResponse => new AeatRecordResponse(
                 $line->issuerNif,
                 $line->invoiceSeriesNumber,
                 $line->issueDate,
@@ -174,13 +178,13 @@ final class RecipientRedactor
                 $line->status,
                 $line->estadoRegistro,
                 $line->errorCode,
-                $line->errorDescription === null ? null : $this->replace($line->errorDescription, $needles),
+                $line->errorDescription === null ? null : $redacted[$index],
                 $line->duplicateRequestId,
                 $line->duplicateStatus,
-            ), $response->lines),
+            ), $response->lines, array_keys($response->lines)),
             $response->csv,
             $response->waitSeconds,
-            $response->failure === null ? null : $this->replace($response->failure, $needles),
+            $response->failure === null ? null : $redacted[count($response->lines)],
             $response->httpStatus,
             $this->replaceRaw($response->rawResponse, $needles),
             $response->endpoint,
@@ -199,27 +203,48 @@ final class RecipientRedactor
      */
     private function replace(string $text, array $patterns): string
     {
-        if ($patterns === [] || $text === '') {
-            return $text;
+        return $this->replaceMany([$text], $patterns)[0];
+    }
+
+    /**
+     * Several free texts in one pass: each is normalised (invalid UTF-8 replaced, character references decoded, NUL
+     * bytes, soft hyphens and combining accents removed), they are joined with NUL bytes (no pattern matches one, so no
+     * match spans two texts), every pattern runs once on the whole, and the result is split again. A pattern that cannot
+     * run fails closed: every text becomes REDACTED, never an exact-match fallback (ZFS-v-M1).
+     *
+     * @param list<string> $texts
+     * @param list<string> $patterns compiled once per call (patterns())
+     *
+     * @return list<string>
+     */
+    private function replaceMany(array $texts, array $patterns): array
+    {
+        if ($patterns === [] || $texts === []) {
+            return $texts;
         }
-        $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
-        $text = str_contains($text, '&') ? html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $text;
-        $text = @preg_replace('/[\x{00AD}\x{0300}-\x{036F}]/u', '', $text);
-        // A fixed one-class pattern: only a PCRE resource failure could get here, and it fails closed.
-        // @codeCoverageIgnoreStart
-        if (!is_string($text)) {
-            return self::REDACTED;
-        }
-        // @codeCoverageIgnoreEnd
-        foreach ($patterns as $pattern) {
-            $replaced = @preg_replace($pattern, self::REDACTED, $text);
-            if (!is_string($replaced)) {
-                return self::REDACTED;
+        $normalised = [];
+        foreach ($texts as $text) {
+            $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+            $text = str_contains($text, '&') ? html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $text;
+            $text = @preg_replace('/[\x{0000}\x{00AD}\x{0300}-\x{036F}]/u', '', $text);
+            // A fixed one-class pattern: only a PCRE resource failure could get here, and it fails closed.
+            // @codeCoverageIgnoreStart
+            if (!is_string($text)) {
+                return array_fill(0, count($texts), self::REDACTED);
             }
-            $text = $replaced;
+            // @codeCoverageIgnoreEnd
+            $normalised[] = $text;
+        }
+        $joined = implode("\0", $normalised);
+        foreach ($patterns as $pattern) {
+            $replaced = @preg_replace($pattern, self::REDACTED, $joined);
+            if (!is_string($replaced)) {
+                return array_fill(0, count($texts), self::REDACTED);
+            }
+            $joined = $replaced;
         }
 
-        return $text;
+        return explode("\0", $joined);
     }
 
     /**
@@ -231,26 +256,26 @@ final class RecipientRedactor
             return $body;
         }
         // A self-closing element (<DescripcionErrorRegistro />) has no text and must not swallow its siblings (ZFS-v-I4).
-        $result = @preg_replace_callback(
-            '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)(.*?)(<\/(?:[\w.-]+:)?\2>)/s',
-            function (array $match) use ($patterns): string {
-                $text     = html_entity_decode($match[3], ENT_QUOTES | ENT_XML1, 'UTF-8');
-                $redacted = $this->replace($text, $patterns);
+        $element = '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)(.*?)(<\/(?:[\w.-]+:)?\2>)/s';
+        if (@preg_match_all($element, $body, $matches) === false) {
+            // Fails closed; the pattern is fixed and small, so only a PCRE resource failure could get here.
+            return self::REDACTED; // @codeCoverageIgnore
+        }
+        $texts    = array_map(static fn (string $inner): string => html_entity_decode($inner, ENT_QUOTES | ENT_XML1, 'UTF-8'), $matches[3]);
+        $redacted = $this->replaceMany($texts, $patterns);
+        $index    = 0;
+        $result   = @preg_replace_callback(
+            $element,
+            static function (array $match) use ($texts, $redacted, &$index): string {
+                $i = $index++;
 
-                return $match[1] . ($redacted === $text ? $match[3] : htmlspecialchars($redacted, ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . $match[4];
+                return $match[1] . ($redacted[$i] === $texts[$i] ? $match[3] : htmlspecialchars($redacted[$i], ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . $match[4];
             },
             $body,
         );
 
-        // Fails closed: a body whose free-text elements could not be scanned is not returned as it was. The pattern above
-        // is fixed and small, so only a PCRE resource failure could get here.
-        // @codeCoverageIgnoreStart
-        if (!is_string($result)) {
-            return self::REDACTED;
-        }
-        // @codeCoverageIgnoreEnd
-
-        return $result;
+        // Same fixed pattern as above: fails closed.
+        return is_string($result) ? $result : self::REDACTED; // @codeCoverageIgnore
     }
 
     /**

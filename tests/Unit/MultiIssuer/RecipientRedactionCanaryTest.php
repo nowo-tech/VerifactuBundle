@@ -34,6 +34,7 @@ use function sprintf;
 use const ENT_XML1;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_UNICODE;
+use const STDERR;
 
 /**
  * 1.11 canary: a recipient's name, NIF and foreign id never reach a log line, an event's text, a stored error, a
@@ -223,6 +224,7 @@ final class RecipientRedactionCanaryTest extends TestCase
         $elapsed  = microtime(true) - $started;
 
         self::assertLessThan(2.0, $elapsed, sprintf('Redacting 1000 recipients took %.2f s', $elapsed));
+        fwrite(STDERR, sprintf("[redaction] 1000 recipients, 1000 lines + raw body: %.3f s\n", $elapsed));
         foreach ($redacted->lines as $line) {
             self::assertSame('Destinatario [redacted] ID [redacted]', $line->errorDescription);
         }
