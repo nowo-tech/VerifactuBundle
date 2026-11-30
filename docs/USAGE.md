@@ -184,14 +184,18 @@ What changes with a registry:
 
 - every record is resolved by its own `issuerNif` (trimmed and upper-cased), after the
   `BEFORE_BILLING_RECORD_GENERATION` listeners: the profile's name, environment and NumeroInstalacion. A record that
-  brings a name different from its profile's is refused (`validation.issuer_name.profile_mismatch`), and an unknown NIF
-  is refused, before anything is chained;
+  brings a name different from its profile's is refused (`validation.issuer_name.profile_mismatch`; surrounding spaces
+  are trimmed), and an unknown NIF is refused, before anything is chained;
 - each issuer has its own chain (head, record log, chain lock): two NIFs processed in any order, or at the same time,
   never chain onto each other, and a lock on one never blocks the other;
 - the SOAP client sends each issuer's records with its own Cabecera (the profile's name), to its environment, and both
   the client and the signer refuse a certificate that does not identify the issuer (`IssuerCertificateMismatchException`,
-  nothing sent). With `submitToAeat: true` the certificate is checked before the record is chained, so a refusal leaves
-  the chain head where it was;
+  nothing sent). With `submitToAeat: true` the certificate is checked before the record is chained (clients that
+  implement `Client\IssuerCertificateCheckInterface`, as the bundle's SOAP client does), so a refusal leaves the chain
+  head where it was;
+- every profile needs a name (`validation.issuer_name.profile_missing` otherwise). A profile renamed after a record was
+  chained sends that record with the record's (old) name in its XML and the profile's (new) name in the Cabecera: chain
+  and send under the same name, or rename between submissions;
 - moving an issuer from the sandbox to production starts a new chain: reset its head
   ([Chain administration](#chain-administration)) before its first production record.
 

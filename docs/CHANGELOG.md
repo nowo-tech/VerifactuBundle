@@ -47,8 +47,8 @@ Target 1.11.0 (minor, additive: nothing changes for a host that does not configu
   A NIF the registry does not know is refused (`validation.issuer_nif.not_registered`), also after a
   `BEFORE_BILLING_RECORD_GENERATION` listener changed it; a registry answering with another NIF's profile is not
   trusted. With a registry the NIF is trimmed and upper-cased, the profile's name is applied after the listeners (a
-  record whose own name differs is refused: `validation.issuer_name.profile_mismatch`), and the SOAP Cabecera takes
-  the profile's name. Each issuer keeps its own hash chain, lock and environment. `Provider\InMemoryIssuerRegistry` serves a fixed
+  record whose own name differs is refused: `validation.issuer_name.profile_mismatch`; a profile without a name is
+  refused: `validation.issuer_name.profile_missing`), and the SOAP Cabecera takes the profile's name. Each issuer keeps its own hash chain, lock and environment. `Provider\InMemoryIssuerRegistry` serves a fixed
   list. Without a registry (the default) the bundle is unchanged: one issuer, one environment, one certificate setting.
 - **Wrong-issuer certificate refused (`Certificate\CertificateHolderVerifier`).** With a registry, the SOAP client and
   the XAdES signer check that the certificate `CertificateProviderInterface` returns for a NIF identifies that issuer
@@ -76,8 +76,9 @@ Target 1.11.0 (minor, additive: nothing changes for a host that does not configu
 - **Recipient redaction (`Redaction\RecipientRedactor`).** Recipient names, NIFs and foreign ids the AEAT (fault
   strings, DescripcionErrorRegistro) or libxml (XSD errors) echo are replaced by `[redacted]` before they reach a log
   line, an event, the record store, a returned error or an exception message; the match tolerates case, whitespace,
-  accents, character references and truncation, and raw AEAT bodies change only inside DescripcionErrorRegistro and
-  faultstring.
+  accents (also NFD), soft hyphens, character references and truncation, scales to 1000-record batches (patterns of
+  20 values, compiled once per call), fails closed when a pattern cannot run, and raw AEAT bodies change only inside
+  DescripcionErrorRegistro and faultstring.
 
 ### Changed
 

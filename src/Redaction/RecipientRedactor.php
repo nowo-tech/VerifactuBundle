@@ -10,9 +10,12 @@ use Nowo\VerifactuBundle\Model\BillingRecord;
 use Nowo\VerifactuBundle\Model\Recipient;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
+use function array_chunk;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_slice;
+use function array_values;
 use function ceil;
 use function count;
 use function html_entity_decode;
@@ -20,6 +23,7 @@ use function htmlspecialchars;
 use function implode;
 use function is_array;
 use function is_string;
+use function mb_convert_encoding;
 use function mb_str_split;
 use function mb_strlen;
 use function mb_strtolower;
@@ -27,7 +31,6 @@ use function preg_quote;
 use function preg_replace;
 use function preg_replace_callback;
 use function str_contains;
-use function str_ireplace;
 use function strlen;
 use function trim;
 use function uksort;
@@ -44,8 +47,12 @@ use const ENT_XML1;
  * The AEAT echoes field values in its fault strings and DescripcionErrorRegistro ("NIF: …, NOMBRE_RAZON: …"), and
  * libxml echoes them in XSD errors. Every recipient value of at least MIN_LENGTH characters is replaced by REDACTED,
  * and the match tolerates what an echo may do to it (ZFS-L3): any letter case, whitespace collapsed, added or removed,
- * accents stripped, character references (`&#233;`, `&#39;`, `&amp;`) and a value truncated after TRUNCATED_SHARE of
- * its characters (values of TRUNCATE_FROM characters or more).
+ * accents stripped or written as combining marks (NFD), soft hyphens, character references (`&#233;`, `&#39;`,
+ * `&amp;`) and a value truncated after TRUNCATED_SHARE of its characters (values of TRUNCATE_FROM characters or more).
+ * The needles are compiled CHUNK at a time, once per call; a pattern that cannot run never falls back to exact
+ * matching: the text it was applied to becomes REDACTED as a whole (fail closed, ZFS-v-M1). Not covered: values
+ * rewritten in another order or with other separators (`12345678-Z`), and SOAP fault `<detail>` elements of raw
+ * bodies.
  *
  * Free text (errors, failures, descriptions) is matched after its character references are decoded. A raw AEAT body
  * is changed only inside its DescripcionErrorRegistro and faultstring elements (ZFS-I3), so statuses, codes, CSV and the
@@ -79,6 +86,9 @@ final class RecipientRedactor
     /** Apostrophe-like characters, all matched by any of them. */
     private const APOSTROPHES = "'’`´";
 
+    /** Needles per compiled pattern. */
+    private const CHUNK = 20;
+
     /** Raw AEAT body elements whose text may echo record values. */
     private const RAW_ELEMENTS = 'DescripcionErrorRegistro|faultstring';
 
@@ -89,7 +99,7 @@ final class RecipientRedactor
      */
     public function redact(string $text, iterable $records): string
     {
-        return $this->replace($text, $this->needles($records));
+        return $this->replace($text, $this->patterns($records));
     }
 
     /**
@@ -102,9 +112,9 @@ final class RecipientRedactor
      */
     public function redactAll(array $texts, iterable $records): array
     {
-        $needles = $this->needles($records);
+        $patterns = $this->patterns($records);
 
-        return $needles === [] ? $texts : array_map(fn (string $text): string => $this->replace($text, $needles), $texts);
+        return $patterns === [] ? $texts : array_map(fn (string $text): string => $this->replace($text, $patterns), $texts);
     }
 
     /**
@@ -115,7 +125,7 @@ final class RecipientRedactor
      */
     public function redactRaw(string $body, iterable $records): string
     {
-        return $this->replaceRaw($body, $this->needles($records));
+        return $this->replaceRaw($body, $this->patterns($records));
     }
 
     /**
@@ -127,7 +137,7 @@ final class RecipientRedactor
      */
     public function redactSubmission(array $submission, BillingRecord $record): array
     {
-        $needles = $this->needles([$record]);
+        $needles = $this->patterns([$record]);
         if ($needles === []) {
             return $submission;
         }
@@ -149,7 +159,7 @@ final class RecipientRedactor
      */
     public function redactBatchResponse(AeatBatchResponse $response, array $records): AeatBatchResponse
     {
-        $needles = $this->needles($records);
+        $needles = $this->patterns($records);
         if ($needles === []) {
             return $response;
         }
@@ -181,60 +191,102 @@ final class RecipientRedactor
     }
 
     /**
-     * Free text: character references decoded, then every tolerant needle pattern replaced. Text that is not valid UTF-8
-     * falls back to a byte-wise, ASCII case-insensitive replacement of the exact values.
+     * Free text: invalid UTF-8 replaced, character references decoded, soft hyphens and combining accents (NFD) removed,
+     * then every pattern replaced. A pattern that cannot run fails closed: the whole text becomes REDACTED, never an
+     * exact-match fallback (ZFS-v-M1).
      *
-     * @param list<string> $needles longest first
+     * @param list<string> $patterns compiled once per call (patterns())
      */
-    private function replace(string $text, array $needles): string
+    private function replace(string $text, array $patterns): string
     {
-        if ($needles === [] || $text === '') {
+        if ($patterns === [] || $text === '') {
             return $text;
         }
-        $decoded  = str_contains($text, '&') ? html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $text;
-        $replaced = @preg_replace($this->pattern($needles), self::REDACTED, $decoded);
+        $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+        $text = str_contains($text, '&') ? html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $text;
+        $text = @preg_replace('/[\x{00AD}\x{0300}-\x{036F}]/u', '', $text);
+        // A fixed one-class pattern: only a PCRE resource failure could get here, and it fails closed.
+        // @codeCoverageIgnoreStart
+        if (!is_string($text)) {
+            return self::REDACTED;
+        }
+        // @codeCoverageIgnoreEnd
+        foreach ($patterns as $pattern) {
+            $replaced = @preg_replace($pattern, self::REDACTED, $text);
+            if (!is_string($replaced)) {
+                return self::REDACTED;
+            }
+            $text = $replaced;
+        }
 
-        return is_string($replaced) ? $replaced : str_ireplace($needles, self::REDACTED, $text);
+        return $text;
     }
 
     /**
-     * @param list<string> $needles
+     * @param list<string> $patterns
      */
-    private function replaceRaw(string $body, array $needles): string
+    private function replaceRaw(string $body, array $patterns): string
     {
-        if ($needles === [] || $body === '') {
+        if ($patterns === [] || $body === '') {
             return $body;
         }
+        // A self-closing element (<DescripcionErrorRegistro />) has no text and must not swallow its siblings (ZFS-v-I4).
         $result = @preg_replace_callback(
-            '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?>)(.*?)(<\/(?:[\w.-]+:)?\2>)/s',
-            function (array $match) use ($needles): string {
+            '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)(.*?)(<\/(?:[\w.-]+:)?\2>)/s',
+            function (array $match) use ($patterns): string {
                 $text     = html_entity_decode($match[3], ENT_QUOTES | ENT_XML1, 'UTF-8');
-                $redacted = $this->replace($text, $needles);
+                $redacted = $this->replace($text, $patterns);
 
                 return $match[1] . ($redacted === $text ? $match[3] : htmlspecialchars($redacted, ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . $match[4];
             },
             $body,
         );
 
-        return is_string($result) ? $result : $body;
+        // Fails closed: a body whose free-text elements could not be scanned is not returned as it was. The pattern above
+        // is fixed and small, so only a PCRE resource failure could get here.
+        // @codeCoverageIgnoreStart
+        if (!is_string($result)) {
+            return self::REDACTED;
+        }
+        // @codeCoverageIgnoreEnd
+
+        return $result;
     }
 
     /**
-     * One case-insensitive UTF-8 pattern for all needles, each tolerant to whitespace, accents, apostrophes and (long
-     * values) truncation.
+     * The tolerant patterns of the records' recipient values, CHUNK needles per pattern (one alternation of hundreds of
+     * needles exceeds the PCRE limits and is slow), case-insensitive UTF-8.
      *
-     * @param list<string> $needles
+     * @param iterable<BillingRecord> $records
+     *
+     * @return list<string>
      */
-    private function pattern(array $needles): string
+    private function patterns(iterable $records): array
     {
-        return '/' . implode('|', array_map(fn (string $needle): string => $this->needlePattern($needle), $needles)) . '/iu';
+        $needles = $this->needles($records);
+        // Whole values first, in every chunk, then the truncated forms: a truncated prefix of one value ("Número 000…")
+        // must never consume the start of another, whole value and leave its end behind.
+        $patterns = [];
+        foreach ([false, true] as $truncated) {
+            $forms = array_values(array_filter(array_map(fn (string $needle): ?string => $this->needlePattern($needle, $truncated), $needles), is_string(...)));
+            foreach (array_chunk($forms, self::CHUNK) as $chunk) {
+                $patterns[] = '/' . implode('|', $chunk) . '/iu';
+            }
+        }
+
+        return $patterns;
     }
 
-    private function needlePattern(string $needle): string
+    /**
+     * The tolerant pattern of a whole value, or ($truncated) of a value cut after TRUNCATED_SHARE of its characters
+     * (null for values shorter than TRUNCATE_FROM).
+     */
+    private function needlePattern(string $needle, bool $truncated): ?string
     {
-        $units = [];
-        $space = false;
-        foreach (mb_str_split(mb_strtolower(html_entity_decode($needle, ENT_QUOTES | ENT_HTML5, 'UTF-8'))) as $char) {
+        $units  = [];
+        $space  = false;
+        $folded = (string) preg_replace('/[\x{00AD}\x{0300}-\x{036F}]/u', '', mb_strtolower(html_entity_decode($needle, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        foreach (mb_str_split($folded) as $char) {
             if (trim($char) === '') {
                 $space = true;
 
@@ -243,8 +295,14 @@ final class RecipientRedactor
             $units[] = ($space && $units !== [] ? '\s*' : '') . $this->charPattern($char);
             $space   = false;
         }
-        $count     = count($units);
-        $mandatory = $count >= self::TRUNCATE_FROM ? (int) ceil($count * self::TRUNCATED_SHARE) : $count;
+        $count = count($units);
+        if (!$truncated) {
+            return implode('', $units);
+        }
+        if ($count < self::TRUNCATE_FROM) {
+            return null;
+        }
+        $mandatory = (int) ceil($count * self::TRUNCATED_SHARE);
         $pattern   = implode('', array_slice($units, 0, $mandatory));
         $optional  = '';
         for ($i = $count - 1; $i >= $mandatory; --$i) {

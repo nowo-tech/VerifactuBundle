@@ -7,6 +7,7 @@ validation:
     not_registered: 'Die Steuernummer des Ausstellers ist in dieser Anwendung nicht registriert (Ausstellerregister).'
   issuer_name:
     profile_mismatch: 'Der Ausstellername des Datensatzes weicht vom registrierten Namen seines Ausstellers ab (Ausstellerregister).'
+    profile_missing: 'Das Ausstellerregister hat keinen Namen für den Aussteller des Datensatzes: registrieren Sie den Namen.'
   invoice_series_number:
     empty: 'Serie und Rechnungsnummer dürfen nicht leer sein.'
   issue_date:

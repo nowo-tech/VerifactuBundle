@@ -180,6 +180,16 @@ final class AeatBusinessRulesValidator
     }
 
     /**
+     * The error returned when the issuer registry's profile of the record's NIF has no name (1.11, ZFS-v-L1).
+     *
+     * @return list<string>
+     */
+    public function issuerProfileNameMissingErrors(): array
+    {
+        return [$this->translator->trans('validation.issuer_name.profile_missing', [], 'NowoVerifactuBundle')];
+    }
+
+    /**
      * Rules on recipients, rectification, operation date and tax lines (validations v1.2.2, §3.1.3).
      *
      * @return list<string> translation keys

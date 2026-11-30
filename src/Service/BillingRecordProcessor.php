@@ -719,8 +719,9 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
     /**
      * With an issuer registry (after the BEFORE_BILLING_RECORD_GENERATION listeners): the record with its NIF trimmed and
      * upper-cased (ZFS-I1; only with a registry, so single-issuer records keep their bytes), the profile of that NIF and
-     * the profile's name. A record without a name takes the profile's; a record whose name differs from a profile that
-     * has one is refused (validation.issuer_name.profile_mismatch), never guessed. Without a registry: unchanged, no
+     * the profile's name. A record without a name takes the profile's; a record whose name differs from the profile's is
+     * refused (validation.issuer_name.profile_mismatch), never guessed; a profile without a name is refused
+     * (validation.issuer_name.profile_missing). Without a registry: unchanged, no
      * profile.
      *
      * @return array{BillingRecord, ?IssuerProfile, list<string>}
@@ -739,14 +740,16 @@ final class BillingRecordProcessor implements BillingRecordProcessorInterface
             return [$record, null, $this->validator->unregisteredIssuerErrors()];
         }
         $name = trim($profile->name);
-        if ($record->issuerName === null) {
-            return [$name === '' ? $record : $this->copy($record, issuerName: $name), $profile, []];
+        if ($name === '') {
+            // Without a registered name nothing could tell another issuer's name from this one's (ZFS-v-L1).
+            return [$record, $profile, $this->validator->issuerProfileNameMissingErrors()];
         }
-        if ($name !== '' && trim($record->issuerName) !== $name) {
+        if ($record->issuerName !== null && trim($record->issuerName) !== $name) {
             return [$record, $profile, $this->validator->issuerNameMismatchErrors()];
         }
 
-        return [$record, $profile, []];
+        // The profile's name, trimmed, also when the record brought the same name with spaces (ZFS-v-I1).
+        return [$record->issuerName === $name ? $record : $this->copy($record, issuerName: $name), $profile, []];
     }
 
     /**

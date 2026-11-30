@@ -28,6 +28,9 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Throwable;
 
+use function ini_get;
+use function sprintf;
+
 use const ENT_XML1;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_UNICODE;
@@ -173,6 +176,8 @@ final class RecipientRedactionCanaryTest extends TestCase
             'stripped accents'     => "CANARY O'BRIEN ZX81 & SOHNE ELAN",
             'typographic quote'    => 'Canary O’Brien Zx81 & Söhne Élan',
             'truncated'            => "Canary O'Brien Zx81 & Sö",
+            'combining accents'    => "Canary O'Brien Zx81 & So\u{0308}hne E\u{0301}lan",
+            'soft hyphens'         => "Ca\u{00AD}nary O'Bri\u{00AD}en Zx81 & Söhne Élan",
         ] as $case => $echo) {
             $redacted = $redactor->redact('Destinatario: ' . $echo . '.', [$record]);
             self::assertStringStartsWith('Destinatario: [redacted]', $redacted, $case);
@@ -191,7 +196,53 @@ final class RecipientRedactionCanaryTest extends TestCase
 
         self::assertSame('<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><tikR:DescripcionErrorRegistro>Destinatario [redacted] &amp; NIF [redacted]</tikR:DescripcionErrorRegistro><faultstring a="1">ok</faultstring>', $redactor->redactRaw($body, [$record]));
         self::assertSame('<x>' . self::CANARY_NIF . '</x>', $redactor->redactRaw('<x>' . self::CANARY_NIF . '</x>', [$record]));
+        // A self-closing element has no text and does not swallow its siblings (ZFS-v-I4).
+        $selfClosing = '<DescripcionErrorRegistro /><tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><faultstring>NIF ' . self::CANARY_NIF . '</faultstring>';
+        self::assertSame('<DescripcionErrorRegistro /><tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><faultstring>NIF [redacted]</faultstring>', $redactor->redactRaw($selfClosing, [$record]));
         self::assertSame('', $redactor->redactRaw('', [$record]));
+    }
+
+    public function testThousandRecipientsAreRedactedQuickly(): void
+    {
+        // ZFS-v-M1: a 1000-record batch, every line echoing its recipient in upper case without accents.
+        $records = [];
+        $lines   = [];
+        $raw     = '';
+        for ($i = 1; $i <= 1000; ++$i) {
+            $name      = sprintf('Destinatário Número %04d Sociedade Lda', $i);
+            $record    = new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_A, 'K-' . $i, '09-07-2026', 'F1', '21.00', '121.00', '2026-07-09T10:00:00+02:00', recipients: [Recipient::withForeignId($name, Recipient::ID_TYPE_PASSPORT, sprintf('PASS%06dZX', $i), 'PT')]);
+            $echo      = 'Destinatario ' . mb_strtoupper(strtr($name, ['á' => 'a', 'ú' => 'u'])) . ' ID ' . sprintf('PASS%06dZX', $i);
+            $records[] = $record;
+            $lines[]   = ScriptedBatchClient::line($record, RecordSubmissionStatus::Rejected, 1104, $echo);
+            $raw .= '<tikR:DescripcionErrorRegistro>' . htmlspecialchars($echo, ENT_XML1) . '</tikR:DescripcionErrorRegistro>';
+        }
+        $response = new AeatBatchResponse(AeatBatchResponse::ENVIO_INCORRECT, $lines, null, 60, rawResponse: $raw);
+
+        $started  = microtime(true);
+        $redacted = (new RecipientRedactor())->redactBatchResponse($response, $records);
+        $elapsed  = microtime(true) - $started;
+
+        self::assertLessThan(2.0, $elapsed, sprintf('Redacting 1000 recipients took %.2f s', $elapsed));
+        foreach ($redacted->lines as $line) {
+            self::assertSame('Destinatario [redacted] ID [redacted]', $line->errorDescription);
+        }
+        self::assertStringNotContainsStringIgnoringCase('SOCIEDADE', $redacted->rawResponse);
+        self::assertStringNotContainsString('PASS', $redacted->rawResponse);
+    }
+
+    public function testAPatternThatCannotRunFailsClosed(): void
+    {
+        // A value no other test uses, so its pattern is compiled here, after JIT is off and the match limit is tiny.
+        $record = $this->record('F-1', Recipient::withNif('Failclosed ' . bin2hex(random_bytes(6)), self::CANARY_NIF));
+        $limits = [ini_get('pcre.backtrack_limit'), ini_get('pcre.jit')];
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.backtrack_limit', '1');
+        try {
+            self::assertSame(RecipientRedactor::REDACTED, (new RecipientRedactor())->redact(str_repeat('Failclosed ', 50), [$record]));
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $limits[0]);
+            ini_set('pcre.jit', (string) $limits[1]);
+        }
     }
 
     public function testRedactorKeepsShortValuesAndTextWithoutRecipients(): void
@@ -206,8 +257,8 @@ final class RecipientRedactionCanaryTest extends TestCase
         self::assertSame($response, $redactor->redactBatchResponse($response, [$this->record('R-4')]));
         // Numeric ids are redacted too (they become integer array keys internally).
         self::assertSame('id [redacted]', $redactor->redact('id 123456789', [$this->record('R-5', Recipient::withForeignId('Name', '03', '123456789', 'FR'))]));
-        // Not valid UTF-8: byte-wise fallback.
-        self::assertSame("bad \xff [redacted]", $redactor->redact("bad \xff " . self::CANARY_NIF, [$this->record('R-7', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))]));
+        // Not valid UTF-8: the invalid byte is replaced, the value is still redacted.
+        self::assertSame('bad ? [redacted]', $redactor->redact("bad \xff " . self::CANARY_NIF, [$this->record('R-7', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))]));
         self::assertSame(['errors' => ['[redacted]', 42]], $redactor->redactSubmission(['errors' => [self::CANARY_NIF, 42]], $this->record('R-8', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))));
         self::assertSame(['errors' => 'kept', 'raw_response' => 7], $redactor->redactSubmission(['errors' => 'kept', 'raw_response' => 7], $this->record('R-6', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF))));
     }

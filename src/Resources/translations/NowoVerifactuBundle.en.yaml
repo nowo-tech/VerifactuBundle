@@ -7,6 +7,7 @@ validation:
     not_registered: 'The issuer tax ID of the record is not registered in this application (issuer registry).'
   issuer_name:
     profile_mismatch: 'The issuer name of the record differs from the registered name of its issuer (issuer registry).'
+    profile_missing: 'The issuer registry has no name for the issuer of the record: register the issuer''s name.'
   invoice_series_number:
     empty: 'The invoice series and number must not be empty.'
   issue_date:

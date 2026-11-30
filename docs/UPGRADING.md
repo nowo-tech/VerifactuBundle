@@ -56,7 +56,8 @@ the same records, XML, hashes and SOAP envelopes as 1.10.
   name, `AeatEnvironment`, optional NumeroInstalacion and certificate holder) and set
   `nowo_verifactu.providers.issuer_registry` to its service id. Then records of unregistered NIFs are refused, each
   issuer is chained, stored and sent in its own environment, and a certificate that does not identify its issuer is
-  refused. With a registry the record's NIF is trimmed and upper-cased and its name must be the profile's (or empty);
+  refused. With a registry the record's NIF is trimmed and upper-cased, every profile must have a name, and the
+  record's name must be the profile's (or empty);
   without one, NIFs and names are written exactly as before. Return certificates per NIF from your `providers.certificate` (env paths or your encrypted storage; never
   plain database columns, never logged). A registry counts as "may be production": the container then requires a
   persistent chain (`hash_chain.storage: doctrine` or `hash_chain.repository`) when it can submit. An issuer that moves
@@ -65,8 +66,9 @@ the same records, XML, hashes and SOAP envelopes as 1.10.
 - **Recargo de equivalencia (optional).** Pass `surchargeRate` and `surchargeAmount` to `TaxBreakdown` (named
   arguments; they are the last two). CuotaTotal stays yours: include the RE amounts in it as your invoice does.
 - **Retries.** `ChainTransactionLostException` now implements `Exception\RetryableUnitExceptionInterface`. A retry
-  policy that catches the marker, rolls back when a transaction is still active and replays the whole unit is safe.
-  Code that already caught `ChainTransactionLostException` keeps working.
+  policy that catches the marker, rolls back when a transaction is still active and replays the whole unit is safe
+  only for a unit whose `process()` calls do not use `submitToAeat: true`: the guarantee is per call (the failing call
+  sent nothing), and an earlier call of the unit with `submitToAeat: true` would be sent again. Code that already caught `ChainTransactionLostException` keeps working.
 - **Chain administration (optional).** `ChainAdministrationInterface` denies everything until you alias your checker
   with `nowo_verifactu.chain_administration.access_checker`. The console commands are unchanged.
 - **Redaction.** AEAT error texts (`submission.errors`, `AeatBatchResponse::$failure`, line descriptions, stored

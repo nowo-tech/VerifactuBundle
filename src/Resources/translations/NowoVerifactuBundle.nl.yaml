@@ -7,6 +7,7 @@ validation:
     not_registered: 'Het fiscale nummer van de uitgever is niet geregistreerd in deze applicatie (uitgeversregister).'
   issuer_name:
     profile_mismatch: 'De naam van de uitgever in het record wijkt af van de geregistreerde naam van de uitgever (uitgeversregister).'
+    profile_missing: 'Het uitgeversregister heeft geen naam voor de uitgever van het record: registreer de naam van de uitgever.'
   invoice_series_number:
     empty: 'Serie en factuurnummer mogen niet leeg zijn.'
   issue_date:

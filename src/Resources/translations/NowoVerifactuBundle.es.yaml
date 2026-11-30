@@ -7,6 +7,7 @@ validation:
     not_registered: 'El NIF del emisor del registro no está registrado en esta aplicación (registro de emisores).'
   issuer_name:
     profile_mismatch: 'El nombre del emisor del registro no coincide con el nombre registrado de su emisor (registro de emisores).'
+    profile_missing: 'El registro de emisores no tiene nombre para el emisor del registro: registra el nombre del emisor.'
   invoice_series_number:
     empty: 'La serie y número de factura no pueden estar vacíos.'
   issue_date:

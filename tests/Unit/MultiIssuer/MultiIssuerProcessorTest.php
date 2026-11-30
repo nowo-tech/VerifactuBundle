@@ -141,6 +141,8 @@ final class MultiIssuerProcessorTest extends TestCase
         // The profile's own name (spaces aside) is accepted.
         $same = $processor->process($named(' Issuer A Test SL ', 'N-3'));
         self::assertSame([], $same['errors']);
+        // Stored trimmed (ZFS-v-I1).
+        self::assertSame('Issuer A Test SL', $same['record']->issuerName);
         self::assertStringContainsString('<NombreRazonEmisor>Issuer A Test SL</NombreRazonEmisor>', (string) $same['record']->xml);
     }
 
@@ -176,14 +178,32 @@ final class MultiIssuerProcessorTest extends TestCase
         self::assertStringContainsString('<IDEmisorFactura>' . TwoIssuerRegistry::ISSUER_A . '</IDEmisorFactura>', (string) $result['record']->xml);
     }
 
-    public function testProfileWithoutNameLeavesTheRecordWithout(): void
+    public function testProfileWithoutNameIsRefused(): void
     {
-        $registry = new InMemoryIssuerRegistry([new IssuerProfile(TwoIssuerRegistry::ISSUER_A, '', AeatEnvironment::Sandbox)]);
+        $registry = new InMemoryIssuerRegistry([new IssuerProfile(TwoIssuerRegistry::ISSUER_A, ' ', AeatEnvironment::Sandbox)]);
         $result   = MultiIssuerFixtures::processor(new InMemoryHashChainRepository(), $registry)->process(MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, 'N-2'));
 
-        self::assertSame([], $result['errors']);
-        // Never the global issuer's name: it may be another organisation.
-        self::assertNull($result['record']->issuerName);
+        self::assertSame(['validation.issuer_name.profile_missing'], $result['errors']);
+    }
+
+    public function testListenerMovingTheRecordToAnIssuerWithoutNameIsRefused(): void
+    {
+        // ZFS-v-L1: B has no registered name, the record carries A's name and a listener moves it to B.
+        $registry = new InMemoryIssuerRegistry([
+            new IssuerProfile(TwoIssuerRegistry::ISSUER_A, 'Issuer A Test SL', AeatEnvironment::Sandbox),
+            new IssuerProfile(TwoIssuerRegistry::ISSUER_B, '', AeatEnvironment::Production),
+        ]);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(VerifactuEvents::BEFORE_BILLING_RECORD_GENERATION, static function (BeforeBillingRecordGenerationEvent $event): void {
+            $record = $event->getRecord();
+            $event->setRecord(new BillingRecord(RecordType::Alta, TwoIssuerRegistry::ISSUER_B, $record->invoiceSeriesNumber, $record->issueDate, 'F1', '21.00', '121.00', '', issuerName: 'Issuer A Test SL', operationDescription: 'moved'));
+        });
+        $heads     = new InMemoryHashChainRepository();
+        $processor = MultiIssuerFixtures::processor($heads, $registry, dispatcher: $dispatcher);
+
+        self::assertSame(['validation.issuer_name.profile_missing'], $processor->process(MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, 'E-1'))['errors']);
+        self::assertSame([0 => ['validation.issuer_name.profile_missing']], $processor->processBatch([MultiIssuerFixtures::record(TwoIssuerRegistry::ISSUER_A, 'E-2')])['errors']);
+        self::assertNull($heads->getLastState(TwoIssuerRegistry::ISSUER_B));
     }
 
     public function testRepairChecksTheIssuerProfile(): void
