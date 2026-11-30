@@ -74,6 +74,8 @@ Target 1.11.0 (minor, additive: nothing changes for a host that does not configu
 
 ### Changed
 
+- Demo: Symfony 8.2 (`demo/symfony8`: `extra.symfony.require` 8.2.*, Symfony constraints ^8.2 / 8.2.*, lock refreshed;
+  the security-csrf 8.2 recipe adds `config/packages/csrf_protection.yaml`). Demo only, no bundle change.
 - PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
   PHP 8.6 cell and a Symfony 8.2 cell (both stable, no allowed failures).
 
