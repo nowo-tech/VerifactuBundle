@@ -60,3 +60,6 @@ validation:
       mismatch: 'Der Steuerbetrag (CuotaRepercutida) entspricht nicht der Bemessungsgrundlage × dem Steuersatz, auf Cent gerundet, innerhalb der eingestellten Toleranz.'
     surcharge_amount:
       mismatch: 'Der Betrag des Recargo de equivalencia entspricht nicht der Bemessungsgrundlage × dem Recargo-Satz, auf Cent gerundet, innerhalb der eingestellten Toleranz.'
+    amount:
+      unverifiable: 'Eine Bemessungsgrundlage, ein Satz oder ein Betrag einer steuerpflichtigen Zeile (S1) ist keine gültige AEAT-Zahl (Beträge: bis zu 12 Stellen und 2 Dezimalstellen; Sätze: bis zu 3 Stellen und 2 Dezimalstellen), daher kann die Steuer nicht geprüft werden.'
+      sign_mismatch: 'Der Steuer- oder Recargo-de-equivalencia-Betrag muss dasselbe Vorzeichen wie seine Bemessungsgrundlage haben.'

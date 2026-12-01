@@ -57,12 +57,18 @@ composer update nowo-tech/verifactu-bundle
   rejects CuotaRepercutida off by more than ±10.00 € with error 1142 ("Validaciones" v1.2.2, 08/04/2026, §15.7); the
   bundle refuses smaller differences by default, before the record is chained. S2, N1, N2 and exempt lines are not
   checked.
-- **Rectifying records (R1 – R5) are not refused** on these amounts, even with `strict`: a difference is only logged
-  as a warning. §15.7 makes an exception ("excepto si TipoRectificativa …") whose full wording is pending
-  confirmation; a later release may refuse them once it is confirmed.
+- **The sign must match** the base (AEAT error 1143), for CuotaRepercutida and CuotaRecargoEquivalencia; zero has no
+  sign.
+- **§15.7 exception.** The amount "deberá validarse (excepto si TipoRectificativa = "I" o TipoFactura "R2","R3")":
+  rectifications by differences (I) and R2 / R3 invoices are only warned about, even with `strict`. R1, R4 and R5 by
+  substitution (S) are refused like other invoices.
+- **Numbers.** Bases, rates and amounts are read as the XSD does (`+99.00` and `99.` are valid, `.5` is not). With
+  `strict`, a non-empty S1 base, rate or amount that is not such a number is refused, since it cannot be checked.
 - **Tolerance.** By default 0.01 € per invoice line (`BillingRecord::$lines`) with the breakdown's rate, at least
-  0.01 €, so invoices that round per line still pass; capped by `amount_tolerance_cap` (default `10.00`, the AEAT
-  margin). If you round differently (for example per unit), set a fixed tolerance:
+  0.01 €, so invoices that round per line still pass (lines are counted once per record by rate; every breakdown line
+  with that rate gets the full count). It is capped by `amount_tolerance_cap` (default `10.00`, the AEAT margin;
+  higher values are refused at container build). If you round differently (for example per unit), set a fixed
+  tolerance:
 
   ```yaml
   nowo_verifactu:
@@ -73,13 +79,15 @@ composer update nowo-tech/verifactu-bundle
   ```
 
 - **Without `strict`** nothing changes for acceptance: a difference is only logged as a warning (service `logger`).
-  Check your logs for "base × rate gives" before turning `strict` on.
-- New translation keys `validation.tax_breakdown.tax_amount.mismatch` and
-  `validation.tax_breakdown.surcharge_amount.mismatch` (7 locales); override them in your translations if needed.
+  Check your logs for "Verifactu: Cuota" warnings before turning `strict` on.
+- New translation keys `validation.tax_breakdown.tax_amount.mismatch`,
+  `validation.tax_breakdown.surcharge_amount.mismatch`, `validation.tax_breakdown.amount.sign_mismatch` and
+  `validation.tax_breakdown.amount.unverifiable` (7 locales); override them in your translations if needed.
 - `AeatBusinessRulesValidator` has new optional constructor arguments (`amountTolerance`, `amountToleranceCap`,
   `logger`, `calculator`) after the existing ones; code that builds it by hand keeps working.
 - Raw responses: a closing tag with white space before `>` no longer redacts the rest of the body, and CDATA or
-  comments inside `DescripcionErrorRegistro` / `faultstring` now redact to the end (ZFS-v4-I1, ZFS-v4-I2).
+  comments or processing instructions inside `DescripcionErrorRegistro` / `faultstring` now redact to the end
+  (ZFS-v4-I1, ZFS-v4-I2, ZFU-I1, ZFU-I2).
 
 ## To 1.11.1
 

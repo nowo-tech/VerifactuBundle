@@ -22,8 +22,8 @@ use const STR_PAD_LEFT;
  * Exact tax arithmetic for the strict amount check (1.12): `round_half_up(base × rate / 100, 2)` in integer cents, never
  * through float.
  *
- * Amounts are AEAT ImporteSgn12.2 strings (optional "-", up to 12 integer digits, up to 2 decimals) and rates Tipo2.2
- * percentages (up to 3 integer digits, up to 2 decimals). The base keeps its sign (rectifying records may be negative)
+ * Amounts are AEAT ImporteSgn12.2 strings (optional "+" or "-", up to 12 integer digits, an optional dot with up to 2
+ * decimals, so "99." is valid) and rates Tipo2.2 percentages (up to 3 integer digits, same decimals), as the XSD says. The base keeps its sign (rectifying records may be negative)
  * and halves round away from zero, so a negative base gives the mirror of the positive one.
  *
  * With the bcmath extension the product is computed with bcmath; without it, with integers split so that no
@@ -35,8 +35,11 @@ use const STR_PAD_LEFT;
  */
 final class TaxAmountCalculator
 {
-    private const AMOUNT_PATTERN = '/^(-?)(\d{1,12})(?:\.(\d{1,2}))?$/D';
-    private const RATE_PATTERN   = '/^(\d{1,3})(?:\.(\d{1,2}))?$/D';
+    /** SuministroInformacion.xsd ImporteSgn12.2Type: (\+|-)?\d{1,12}(\.\d{0,2})? */
+    private const AMOUNT_PATTERN = '/^([+-]?)(\d{1,12})(?:\.(\d{0,2}))?$/D';
+
+    /** SuministroInformacion.xsd Tipo2.2Type: \d{1,3}(\.\d{0,2})? */
+    private const RATE_PATTERN = '/^(\d{1,3})(?:\.(\d{0,2}))?$/D';
 
     private readonly bool $useBcMath;
 

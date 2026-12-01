@@ -52,8 +52,14 @@ base × rate; see [UPGRADING](UPGRADING.md#to-1120).
   `validation.tax_breakdown.surcharge_amount.mismatch`, 7 locales). The sign of the base is kept (negative rectifying
   lines), halves round away from zero, and the arithmetic runs in integer cents or bcmath, never float. S2, N1, N2 and
   exempt lines are not checked. Without `strict` nothing is refused: a difference is logged as a warning (`logger`).
-  Rectifying records (R1 – R5) are only warned about, also with `strict`: §15.7 excepts some TipoRectificativa
-  ("excepto si TipoRectificativa …") and that wording is pending confirmation.
+  As §15.7 says, the amount "deberá validarse (excepto si TipoRectificativa = "I" o TipoFactura "R2","R3")": those
+  records are only warned about, also with `strict`; R1, R4 and R5 by substitution are refused (ZFU-L1).
+- **Same sign as the base (AEAT error 1143).** With `strict`, a CuotaRepercutida or CuotaRecargoEquivalencia of the
+  opposite sign to its base is refused (`validation.tax_breakdown.amount.sign_mismatch`), with the same §15.7
+  exception; zero has no sign (ZFU-L3).
+- **Numbers as the XSD reads them.** Bases, rates and amounts follow `ImporteSgn12.2Type` and `Tipo2.2Type` (a leading
+  `+` and a trailing dot such as `99.` are valid, `.5` is not); with `strict`, a non-empty S1 value that is not such a
+  number is refused (`validation.tax_breakdown.amount.unverifiable`) instead of skipping the check (ZFU-L2).
   Source: AEAT "Sistemas Informáticos de Facturación y Sistemas VERI\*FACTU — Validaciones" v1.2.2 (08/04/2026),
   §15.7 CuotaRepercutida: `[CuotaRepercutida] = ([BaseImponibleOimporteNoSujeto] * TipoImpositivo) / 100 +/- 10,00
   euros`, rejected with error 1142 (list of error codes, "rechazo de la factura"). That document has no amount rule for
@@ -62,8 +68,9 @@ base × rate; see [UPGRADING](UPGRADING.md#to-1120).
   [Validaciones_Errores_Veri-Factu.pdf](https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Validaciones_Errores_Veri-Factu.pdf)
   and the AEAT list of error codes (`errores.properties` of the VERI\*FACTU web service).
 - **`validation.amount_tolerance`** (null by default: 0.01 per invoice line of the breakdown's rate, at least 0.01) and
-  **`validation.amount_tolerance_cap`** (default `10.00`, the AEAT margin of §15.7). The effective tolerance is never
-  above the cap.
+  **`validation.amount_tolerance_cap`** (default `10.00`, the AEAT margin of §15.7; higher values are refused, ZFU-I4).
+  The effective tolerance is never above the cap. Invoice lines are counted once per record, by rate, and every
+  breakdown line with that rate gets the full count (ZFU-I3, ZFU-I5).
 - `Nowo\VerifactuBundle\Validator\TaxAmountCalculator`: exact `base × rate / 100` rounding in cents (bcmath when
   loaded, split integers otherwise).
 - Note, recargo de equivalencia and ClaveRegimen 18 (audit ZFS-I4): the same document (v1.2.2) does not tie RE to ClaveRegimen
@@ -78,7 +85,8 @@ base × rate; see [UPGRADING](UPGRADING.md#to-1120).
   and the statuses and CSV after it were lost from `raw_response` (nothing leaked).
 - **Raw-body redaction: CDATA and comments (ZFS-v4-I2).** A `DescripcionErrorRegistro` or `faultstring` element whose
   text holds `<![CDATA[` or `<!--` (which may hide a closing tag) is now redacted to the end of the body; before, the rest
-  of the element after a hidden closing tag stayed visible. The AEAT uses neither.
+  of the element after a hidden closing tag stayed visible. The AEAT uses neither. The same now applies to processing
+  instructions (`<?`, ZFU-I2), and only XML white space (space, tab, CR, LF) may precede `>` in a closing tag (ZFU-I1).
 
 ## [1.11.1] - 2026-12-01
 

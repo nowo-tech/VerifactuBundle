@@ -289,9 +289,9 @@ final class RecipientRedactor
      * element) to the end of the body, so an unterminated tail is redacted too (ZFS-v2-L2) and unclosed tags never make
      * the scan quadratic (ZFS-v2-L3). An element interrupted by any other tag of these elements (nested, mismatched or
      * self-closing: malformed XML) also runs to the end of the body (ZFS-v3-I1), and so does an opening tag that cannot be
-     * read. A self-closing element has no text and swallows nothing (ZFS-v-I4). A closing tag may have white space
-     * before its ">" (ZFS-v4-I1). An element whose text holds a CDATA section or a comment, which could hide a closing
-     * tag, also runs to the end of the body (ZFS-v4-I2).
+     * read. A self-closing element has no text and swallows nothing (ZFS-v-I4). A closing tag may have XML white space
+     * (space, tab, CR, LF) before its ">" (ZFS-v4-I1, ZFU-I1). An element whose text holds a CDATA section, a comment or
+     * a processing instruction, which could hide a closing tag, also runs to the end of the body (ZFS-v4-I2, ZFU-I2).
      *
      * @return list<array{int, string, string, string}>|null null when the pattern cannot run
      */
@@ -325,13 +325,14 @@ final class RecipientRedactor
             }
             [[, $stop], [$nextSlash], [$nextName]] = $next;
             $text                                  = substr($body, $inner, $stop - $inner);
-            if (str_contains($text, '<![CDATA[') || str_contains($text, '<!--')) {
-                // A CDATA section or a comment may hide a closing tag of its own (ZFS-v4-I2): redact to the end.
+            if (str_contains($text, '<![CDATA[') || str_contains($text, '<!--') || str_contains($text, '<?')) {
+                // A CDATA section, a comment or a processing instruction may hide a closing tag of its own (ZFS-v4-I2,
+                // ZFU-I2): redact to the end.
                 $elements[] = [$start, $open[0], substr($body, $inner), ''];
 
                 break;
             }
-            if ($nextName === $name && $nextSlash === '/' && preg_match('/\G<\/(?:[\w.-]+:)?' . $name . '\s*>/', $body, $close, 0, $stop) === 1) {
+            if ($nextName === $name && $nextSlash === '/' && preg_match('/\G<\/(?:[\w.-]+:)?' . $name . '[ \t\r\n]*>/', $body, $close, 0, $stop) === 1) {
                 $elements[] = [$start, $open[0], $text, $close[0]];
                 ++$t;
 

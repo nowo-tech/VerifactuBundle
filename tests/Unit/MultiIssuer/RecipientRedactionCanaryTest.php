@@ -322,11 +322,25 @@ final class RecipientRedactionCanaryTest extends TestCase
         $redactor = new RecipientRedactor();
         $record   = $this->record('W-2', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
         $status   = '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><tikR:CSV>A-B12</tikR:CSV>';
-        foreach (['</faultstring >', "</env:faultstring\n\t>", '</tikR:DescripcionErrorRegistro  >'] as $close) {
+        foreach (['</faultstring >', "</env:faultstring\n\t>", "</faultstring\r\n>", '</tikR:DescripcionErrorRegistro  >'] as $close) {
             $open   = str_contains($close, 'Descripcion') ? '<tikR:DescripcionErrorRegistro>' : '<faultstring>';
             $result = $redactor->redactRaw($open . 'NIF ' . self::CANARY_NIF . $close . $status, [$record]);
 
             self::assertSame($open . 'NIF [redacted]' . $close . $status, $result, $close);
+        }
+    }
+
+    public function testOnlyXmlWhiteSpaceMayPrecedeTheClosingBracket(): void
+    {
+        // ZFU-I1: a form feed or vertical tab is not XML white space: the element runs to the end of the body.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('W-3', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        foreach (["\f", "\v"] as $space) {
+            $result = $redactor->redactRaw('<faultstring>a</faultstring' . $space . '> NIF ' . self::CANARY_NIF . '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro>', [$record]);
+
+            self::assertStringStartsWith('<faultstring>a', $result);
+            self::assertStringNotContainsString(self::CANARY_NIF, $result);
+            self::assertStringNotContainsString('<tikR:EstadoRegistro>', $result);
         }
     }
 
@@ -340,6 +354,8 @@ final class RecipientRedactionCanaryTest extends TestCase
             '<tikR:DescripcionErrorRegistro>a <!-- </tikR:DescripcionErrorRegistro> -->NIF ' . self::CANARY_NIF . '</tikR:DescripcionErrorRegistro>',
             '<faultstring>a <![CDATA[NIF ' . self::CANARY_NIF . ']]><faultstring>b</faultstring>',
             '<faultstring>a <!--x--> NIF ' . self::CANARY_NIF . '</faultstring>',
+            // ZFU-I2: a processing instruction hiding a closing tag.
+            '<faultstring>a <?pi </faultstring>NIF ' . self::CANARY_NIF . ' ?></faultstring><x>ok</x>',
         ] as $body) {
             $result = $redactor->redactRaw($body, [$record]);
 

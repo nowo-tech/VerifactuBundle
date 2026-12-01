@@ -60,3 +60,6 @@ validation:
       mismatch: 'The tax amount (CuotaRepercutida) does not match the base × the tax rate, rounded to cents, within the configured tolerance.'
     surcharge_amount:
       mismatch: 'The recargo de equivalencia amount does not match the base × the recargo rate, rounded to cents, within the configured tolerance.'
+    amount:
+      unverifiable: 'A base, rate or amount of a subject (S1) tax line is not an AEAT number (amounts: up to 12 digits and 2 decimals; rates: up to 3 digits and 2 decimals), so its tax cannot be checked.'
+      sign_mismatch: 'The tax or recargo de equivalencia amount must have the same sign as its base.'

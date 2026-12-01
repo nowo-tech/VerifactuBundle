@@ -60,3 +60,6 @@ validation:
       mismatch: 'O imposto (CuotaRepercutida) não corresponde à base × a taxa, arredondado ao cêntimo, dentro da tolerância configurada.'
     surcharge_amount:
       mismatch: 'O montante do recargo de equivalencia não corresponde à base × a taxa do recargo, arredondado ao cêntimo, dentro da tolerância configurada.'
+    amount:
+      unverifiable: 'Uma base, taxa ou montante de uma linha sujeita (S1) não é um número AEAT válido (montantes: até 12 dígitos e 2 decimais; taxas: até 3 dígitos e 2 decimais), por isso o imposto não pode ser verificado.'
+      sign_mismatch: 'O imposto ou o recargo de equivalencia deve ter o mesmo sinal que a sua base.'

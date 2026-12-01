@@ -14,6 +14,7 @@ use function array_map;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function explode;
 use function implode;
 use function is_float;
 use function is_int;
@@ -21,6 +22,7 @@ use function is_string;
 use function preg_match;
 use function sort;
 use function sprintf;
+use function str_pad;
 use function trim;
 
 /**
@@ -154,11 +156,11 @@ final class Configuration implements ConfigurationInterface
                                 ->ifTrue(static fn (mixed $value): bool => is_int($value) || is_float($value))
                                 ->then(static fn (int|float $value): string => (string) $value)
                             ->end()
-                            ->info('1.12: the largest amount tolerance. Default: the AEAT margin of ±10.00 € (Validaciones y errores v1.2.2, §15.7, error 1142).')
+                            ->info('1.12: the largest amount tolerance, at most the AEAT margin of ±10.00 € (Validaciones y errores v1.2.2, §15.7, error 1142; higher values are refused). Default: 10.00.')
                             ->defaultValue('10.00')
                             ->validate()
-                                ->ifTrue(static fn (mixed $value): bool => !self::isTolerance($value))
-                                ->thenInvalid('validation.amount_tolerance_cap must be a non-negative amount with up to 2 decimals, e.g. "10.00"; %s given.')
+                                ->ifTrue(static fn (mixed $value): bool => !self::isTolerance($value) || !self::isWithinAeatMargin($value))
+                                ->thenInvalid('validation.amount_tolerance_cap must be a non-negative amount with up to 2 decimals and at most the AEAT margin of 10.00, e.g. "10.00"; %s given.')
                             ->end()
                         ->end()
                     ->end()
@@ -343,5 +345,15 @@ final class Configuration implements ConfigurationInterface
     private static function isTolerance(mixed $value): bool
     {
         return is_string($value) && preg_match('/^\d{1,12}(\.\d{1,2})?$/D', trim($value)) === 1;
+    }
+
+    /**
+     * Whether a tolerance (already isTolerance()) is at most the AEAT margin of 10.00 (§15.7).
+     */
+    private static function isWithinAeatMargin(mixed $value): bool
+    {
+        [$integer, $decimals] = explode('.', trim(is_string($value) ? $value : '') . '.');
+
+        return (int) $integer * 100 + (int) str_pad($decimals, 2, '0') <= 1000;
     }
 }

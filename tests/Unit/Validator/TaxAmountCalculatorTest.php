@@ -62,16 +62,22 @@ final class TaxAmountCalculatorTest extends TestCase
     {
         $calculator = new TaxAmountCalculator(false);
 
-        foreach (['1e3', '12.345', '', ' ', '+1.00', '1234567890123'] as $amount) {
+        foreach (['1e3', '12.345', '', ' ', '.5', '+-1', '1,00', '1234567890123'] as $amount) {
             self::assertNull($calculator->cents($amount), $amount);
             self::assertNull($calculator->expectedCents($amount, '21'), $amount);
         }
-        foreach (['-5', '1000', '21.005', 'abc', ''] as $rate) {
+        foreach (['-5', '+21', '.5', '1000', '21.005', 'abc', ''] as $rate) {
             self::assertNull($calculator->rateHundredths($rate), $rate);
             self::assertNull($calculator->expectedCents('100', $rate), $rate);
         }
         self::assertSame(-1230, $calculator->cents(' -12.3 '));
         self::assertSame(520, $calculator->rateHundredths('5.2'));
+        // ZFU-L2: the XSD allows a leading "+" and a trailing dot.
+        self::assertSame(9900, $calculator->cents('+99.00'));
+        self::assertSame(9900, $calculator->cents('99.'));
+        self::assertSame(-9900, $calculator->cents('-99.'));
+        self::assertSame(2100, $calculator->rateHundredths('21.'));
+        self::assertSame(2100, $calculator->expectedCents('+100.', '21.'));
     }
 
     public function testFormat(): void

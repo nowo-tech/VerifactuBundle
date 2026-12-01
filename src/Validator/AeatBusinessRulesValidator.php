@@ -35,9 +35,10 @@ use function sprintf;
  * must be round_half_up(BaseImponibleOimporteNoSujeto × TipoImpositivo / 100, 2) and CuotaRecargoEquivalencia
  * round_half_up(BaseImponibleOimporteNoSujeto × TipoRecargoEquivalencia / 100, 2), within the tolerance (default
  * 0.01 € per invoice line of the breakdown's rate, at least 0.01 €), capped by the AEAT margin of ±10.00 € ("Validaciones
- * y errores" v1.2.2, 08/04/2026, §15.7, error 1142). With `$strict` a difference refuses the record; without it, it is
- * only logged as a warning, and so is it on rectifying records (R1 – R5) even with `$strict`, until the §15.7 exception
- * "excepto si TipoRectificativa …" is confirmed. Integer cents or bcmath (TaxAmountCalculator), never float.
+ * y errores" v1.2.2, 08/04/2026, §15.7, error 1142), and with the sign of the base (error 1143). With `$strict` a
+ * failure refuses the record, except where §15.7 does not validate the amount ("excepto si TipoRectificativa = "I" o
+ * TipoFactura "R2","R3""); without `$strict`, and in those cases, it is only logged as a warning. Integer cents or
+ * bcmath (TaxAmountCalculator), never float.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
@@ -73,6 +74,8 @@ final class AeatBusinessRulesValidator
     /** AEAT margin for CuotaRepercutida against base × TipoImpositivo: ±10.00 € (Validaciones v1.2.2 §15.7, error 1142). */
     public const AEAT_AMOUNT_MARGIN = '10.00';
 
+    private const AEAT_AMOUNT_MARGIN_CENTS = 1000;
+
     private const RECTIFYING_TYPES   = ['R1', 'R2', 'R3', 'R4', 'R5'];
     private const WITHOUT_RECIPIENTS = ['F2', 'R5'];
     private const QUALIFICATIONS     = ['S1', 'S2', 'N1', 'N2'];
@@ -107,6 +110,9 @@ final class AeatBusinessRulesValidator
         $this->calculator        = $calculator ?? new TaxAmountCalculator();
         $this->toleranceCents    = $amountTolerance === null ? null : $this->toleranceToCents($amountTolerance, 'amount_tolerance');
         $this->toleranceCapCents = $this->toleranceToCents($amountToleranceCap, 'amount_tolerance_cap');
+        if ($this->toleranceCapCents > self::AEAT_AMOUNT_MARGIN_CENTS) {
+            throw new InvalidArgumentException(sprintf('nowo_verifactu.validation.amount_tolerance_cap must not exceed the AEAT margin of %s, "%s" given.', self::AEAT_AMOUNT_MARGIN, $amountToleranceCap));
+        }
     }
 
     /**
@@ -286,8 +292,9 @@ final class AeatBusinessRulesValidator
             }
         }
 
+        $lineCounts = $this->lineCounts($record);
         foreach ($record->taxBreakdown as $breakdown) {
-            $keys = [...$keys, ...$this->breakdownErrors($breakdown, $type), ...$this->amountErrors($breakdown, $record)];
+            $keys = [...$keys, ...$this->breakdownErrors($breakdown, $type), ...$this->amountErrors($breakdown, $record, $lineCounts)];
         }
 
         return array_values(array_unique($keys));
@@ -389,79 +396,129 @@ final class AeatBusinessRulesValidator
 
     /**
      * 1.12: on S1 lines (no OperacionExenta), CuotaRepercutida and CuotaRecargoEquivalencia against base × rate, within
-     * the tolerance; strict refuses, otherwise a warning is logged. Values that are not AEAT amounts or percentages are
-     * left to the format rules. S2, N1, N2 and exempt lines are not checked.
+     * the tolerance, and with the sign of the base (AEAT errors 1142 and 1143). With `$strict` a failure refuses the
+     * record, except where "Validaciones" v1.2.2 §15.7 does not validate the amount: "excepto si TipoRectificativa = "I"
+     * o TipoFactura "R2", "R3"". Otherwise (and in those cases) it is logged as a warning. An S1 base, rate or amount
+     * that is not an AEAT number (ImporteSgn12.2 / Tipo2.2) cannot be checked and fails the same way; empty values are
+     * left to the other rules. S2, N1, N2 and exempt lines are not checked.
+     *
+     * @param array<int, int> $lineCounts invoice lines per rate in hundredths (lineCounts())
      *
      * @return list<string> translation keys
      */
-    private function amountErrors(TaxBreakdown $breakdown, BillingRecord $record): array
+    private function amountErrors(TaxBreakdown $breakdown, BillingRecord $record, array $lineCounts): array
     {
         $qualification = strtoupper(trim($breakdown->qualification ?? ''));
         if (trim($breakdown->exemption ?? '') !== '' || !in_array($qualification, ['', 'S1'], true)) {
             return [];
         }
 
-        // Rectifying records (R1 – R5) are only warned about, even in strict mode: §15.7 makes an exception for some
-        // TipoRectificativa whose wording is pending confirmation.
-        $refuse    = $this->strict && !in_array(strtoupper(trim($record->invoiceType)), self::RECTIFYING_TYPES, true);
-        $tolerance = $this->toleranceFor($breakdown, $record);
-        $keys      = [];
-        if ($this->differs('CuotaRepercutida', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record, $refuse)) {
-            $keys[] = 'validation.tax_breakdown.tax_amount.mismatch';
-        }
-        if ($breakdown->surchargeRate !== null && $breakdown->surchargeAmount !== null
-            && $this->differs('CuotaRecargoEquivalencia', $breakdown->taxBase, $breakdown->surchargeRate, $breakdown->surchargeAmount, $tolerance, $record, $refuse)
-        ) {
-            $keys[] = 'validation.tax_breakdown.surcharge_amount.mismatch';
-        }
+        $refuse    = $this->strict && !$this->isExemptFromAmountCheck($record);
+        $tolerance = $this->toleranceFor($breakdown, $lineCounts);
+        $keys      = [
+            ...$this->amountCheck('CuotaRepercutida', 'tax_amount', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record, $refuse),
+            ...$this->amountCheck('CuotaRecargoEquivalencia', 'surcharge_amount', $breakdown->taxBase, (string) $breakdown->surchargeRate, (string) $breakdown->surchargeAmount, $tolerance, $record, $refuse),
+        ];
 
         return $refuse ? $keys : [];
     }
 
     /**
+     * §15.7: the amount is not validated when TipoRectificativa is I (by differences) or TipoFactura is R2 or R3.
+     */
+    private function isExemptFromAmountCheck(BillingRecord $record): bool
+    {
+        return strtoupper(trim((string) $record->rectificationType)) === BillingRecord::RECTIFICATION_BY_DIFFERENCES
+            || in_array(strtoupper(trim($record->invoiceType)), ['R2', 'R3'], true);
+    }
+
+    /**
+     * Invoice lines per tax rate (in hundredths), counted once per record. Every breakdown line with that rate gets the
+     * whole count (two breakdowns with the same rate, e.g. under two ClaveRegimen, both count all its lines).
+     *
+     * @return array<int, int>
+     */
+    private function lineCounts(BillingRecord $record): array
+    {
+        $counts = [];
+        if ($this->toleranceCents !== null) {
+            return $counts;
+        }
+        foreach ($record->lines as $line) {
+            $rate = $this->calculator->rateHundredths($line->taxRate);
+            if ($rate !== null) {
+                $counts[$rate] = ($counts[$rate] ?? 0) + 1;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
      * The tolerance of one breakdown line in cents: the configured one, or 1 cent per invoice line of the same rate (at
      * least 1 when the record has no such lines), never above the cap.
+     *
+     * @param array<int, int> $lineCounts
      */
-    private function toleranceFor(TaxBreakdown $breakdown, BillingRecord $record): int
+    private function toleranceFor(TaxBreakdown $breakdown, array $lineCounts): int
     {
         if ($this->toleranceCents !== null) {
             return min($this->toleranceCents, $this->toleranceCapCents);
         }
+        $rate = $this->calculator->rateHundredths($breakdown->taxRate);
 
-        $rate  = $this->calculator->rateHundredths($breakdown->taxRate);
-        $lines = 0;
-        foreach ($record->lines as $line) {
-            if ($rate !== null && $this->calculator->rateHundredths($line->taxRate) === $rate) {
-                ++$lines;
-            }
-        }
-
-        return min(max(1, $lines), $this->toleranceCapCents);
+        return min(max(1, $rate === null ? 0 : ($lineCounts[$rate] ?? 0)), $this->toleranceCapCents);
     }
 
     /**
-     * Whether a declared amount differs from round_half_up(base × rate / 100, 2) by more than the tolerance; when the
-     * difference does not refuse the record (outside strict mode, or a rectifying record) it is logged as a warning.
+     * One amount against base × rate: not an AEAT number, opposite sign to the base (1143), or more than the tolerance
+     * away (1142). A failure that does not refuse the record is logged as a warning.
+     *
+     * @return list<string> translation keys
      */
-    private function differs(string $field, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record, bool $refuse): bool
+    private function amountCheck(string $field, string $kind, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record, bool $refuse): array
     {
+        if (trim($base) === '' || trim($rate) === '' || trim($amount) === '') {
+            return [];
+        }
+        $context  = ['field' => $field, 'invoice' => $record->invoiceSeriesNumber];
         $expected = $this->calculator->expectedCents($base, $rate);
         $declared = $this->calculator->cents($amount);
-        if ($expected === null || $declared === null || abs($declared - $expected) <= $tolerance) {
-            return false;
+        if ($expected === null || $declared === null) {
+            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} cannot be checked: the base, rate or amount is not an AEAT number.', $context);
+
+            return ['validation.tax_breakdown.amount.unverifiable'];
         }
 
-        if (!$refuse) {
-            $this->logger?->warning('Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}); not refused (strict mode off, or a rectifying record).', [
-                'field'     => $field,
-                'invoice'   => $record->invoiceSeriesNumber,
+        $keys      = [];
+        $baseCents = (int) $this->calculator->cents($base);
+        if (($baseCents > 0 && $declared < 0) || ($baseCents < 0 && $declared > 0)) {
+            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} has the opposite sign to its base.', $context);
+            $keys[] = 'validation.tax_breakdown.amount.sign_mismatch';
+        }
+        if (abs($declared - $expected) > $tolerance) {
+            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}).', [
+                ...$context,
                 'declared'  => TaxAmountCalculator::format($declared),
                 'expected'  => TaxAmountCalculator::format($expected),
                 'tolerance' => TaxAmountCalculator::format($tolerance),
             ]);
+            $keys[] = 'validation.tax_breakdown.' . $kind . '.mismatch';
         }
 
-        return true;
+        return $keys;
+    }
+
+    /**
+     * Logs a failure that does not refuse the record (strict mode off, or §15.7 exempts it).
+     *
+     * @param array<string, string> $context
+     */
+    private function warn(bool $refuse, string $message, array $context): void
+    {
+        if (!$refuse) {
+            $this->logger?->warning($message . ' Not refused (strict mode off, or not validated by the AEAT, §15.7).', $context);
+        }
     }
 
     private function toleranceToCents(string $value, string $option): int

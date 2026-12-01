@@ -60,3 +60,6 @@ validation:
       mismatch: 'La cuota repercutida no coincide con la base × el tipo impositivo, redondeada a céntimos, dentro de la tolerancia configurada.'
     surcharge_amount:
       mismatch: 'La cuota de recargo de equivalencia no coincide con la base × el tipo de recargo, redondeada a céntimos, dentro de la tolerancia configurada.'
+    amount:
+      unverifiable: 'Una base, tipo o cuota de una línea sujeta (S1) no es un número válido para la AEAT (importes: hasta 12 dígitos y 2 decimales; tipos: hasta 3 dígitos y 2 decimales), así que no se puede comprobar su cuota.'
+      sign_mismatch: 'La cuota repercutida o de recargo de equivalencia debe tener el mismo signo que su base.'
