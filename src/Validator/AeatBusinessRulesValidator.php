@@ -530,7 +530,7 @@ final class AeatBusinessRulesValidator
 
     private function toleranceToCents(string $value, string $option): int
     {
-        $cents = $this->calculator->cents($value);
+        $cents = $this->calculator->cents(trim($value));
         if ($cents === null || $cents < 0) {
             throw new InvalidArgumentException(sprintf('nowo_verifactu.validation.%s must be a non-negative amount with up to 2 decimals, "%s" given.', $option, $value));
         }

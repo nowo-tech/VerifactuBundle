@@ -11,6 +11,8 @@ use function trim;
  * The one place that normalises the AEAT code fields TipoFactura and TipoRectificativa (trimmed, upper-case), so the
  * business-rules validator, the XML generator and the hash chain all read a record the same way (ZFU-v-I1).
  *
+ * @internal not part of the public API; may change in a patch release
+ *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
  */

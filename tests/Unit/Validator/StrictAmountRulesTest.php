@@ -253,6 +253,15 @@ final class StrictAmountRulesTest extends TestCase
         self::assertSame([self::TAX_MISMATCH], $exact->validate($this->record([new TaxBreakdown('01', '21', '0.50', '0.10')])));
     }
 
+    public function testPaddedToleranceConfigurationValuesAreTrimmed(): void
+    {
+        // ZFU-v2-L1: Configuration accepts padded values, so the validator must too.
+        $validator = $this->validator('0.05 ', "10.00\n");
+        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '21.05')])));
+        self::assertSame([self::TAX_MISMATCH], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '21.06')])));
+        self::assertSame([], $this->validator("\t0.05")->validate($this->record([new TaxBreakdown('01', '21', '100', '21.05')])));
+    }
+
     public function testInvalidTolerancesAreRefused(): void
     {
         foreach ([['-0.01', '10.00'], ['0.001', '10.00'], [null, 'ten'], [null, '-1'], [null, '10.01'], ['0.05', '1000']] as [$tolerance, $cap]) {

@@ -56,12 +56,15 @@ No configuration or schema change. Behaviour changes to know about:
 
 - With `validation.strict: true`, an S1 line (or a line without CalificacionOperacion, not exempt) whose
   TipoImpositivo is empty is now refused (`validation.tax_breakdown.amount.unverifiable`); 1.12.0 skipped it. Without
-  `strict`, and for R*/I, R2 and R3 records (§15.7), it is only logged as a warning.
+  `strict`, and for R*/I, R2 and R3 records (§15.7), it is only logged as a warning (the XSD check still refuses it).
 - Amounts and rates with surrounding white space or NUL are no longer trimmed by the amount check: with `strict`
-  they are refused as unverifiable.
-- The amount-check warnings start with the literal text `Verifactu: Cuota check:`; search your logs for it.
+  they are refused as unverifiable (without `strict` the XSD check still refuses them).
+- The amount-check warnings start with the literal text `Verifactu: Cuota check:`; search your logs for it. The 1.12.0
+  wording (`Verifactu: {field} of invoice ...`, which only contained "Cuota" after placeholder interpolation) is gone.
 - A padded or lower-case TipoFactura / TipoRectificativa is now written and hashed normalised (trimmed, upper-case),
-  as the validator reads it.
+  as the validator reads it. Such codes (refused by the XSD check in 1.12.0) are now accepted and sent normalised, and
+  the record store keeps the normalised TipoFactura. `verify-chain` still accepts records chained by 1.12.0 with the
+  trimmed-only form.
 
 ## To 1.12.0
 
