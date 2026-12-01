@@ -38,6 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Raw-body redaction no longer fails closed on long elements (ZFS-v3-L1).** `RecipientRedactor` matched the text of a
+  `DescripcionErrorRegistro` or `faultstring` element byte by byte, so an element of about 100 KB (about 10 KB with
+  `pcre.jit=0`) exhausted the PCRE stack and the whole stored `raw_response` became `[redacted]`, losing statuses, codes
+  and CSV (the parsed fields were not affected). The elements are now found by one forward pass over their tags, so an
+  element of any size is redacted in place, with or without JIT (1 MB: about 0.01 s). Truncated tails are still redacted
+  to the end of the body, an unclosed element still stops at the next element of its own kind, and a pattern that
+  cannot run still fails closed.
+- **Malformed nesting in raw bodies (ZFS-v3-I1).** An unclosed element interrupted by a nested, mismatched or
+  self-closing tag of the other redacted element (or of its own kind), or an opening tag that cannot be read, is now
+  redacted to the end of the body instead of stopping there and leaving the tail unredacted. Only malformed XML is
+  affected.
+
 ## [1.11.0] - 2026-11-30
 
 Target 1.11.0 (minor, additive: nothing changes for a host that does not configure the new options).

@@ -288,6 +288,54 @@ final class RecipientRedactionCanaryTest extends TestCase
         fwrite(STDERR, sprintf("[redaction] 20,000 unclosed tags: %.3f s\n", $elapsed));
     }
 
+    public function testRawElementsOfAnySizeFitThePcreStack(): void
+    {
+        // ZFS-v3-L1: a 1 MB element (plain text, or dense with unrelated tags) is redacted, not failed closed as a whole,
+        // with and without JIT; the statuses around it survive.
+        $record = $this->record('S-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        $status = '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro>';
+        $jit    = ini_get('pcre.jit');
+        try {
+            foreach (['0', '1'] as $mode) {
+                ini_set('pcre.jit', $mode);
+                foreach (['plain' => str_repeat('x', 1_000_000), 'tags' => str_repeat('a<b>', 250_000)] as $kind => $fill) {
+                    $body    = $status . '<faultstring>NIF ' . self::CANARY_NIF . ' ' . $fill . ' Canary Zx81</faultstring>' . $status;
+                    $started = microtime(true);
+                    $result  = (new RecipientRedactor())->redactRaw($body, [$record]);
+                    $elapsed = microtime(true) - $started;
+
+                    self::assertLessThan(2.0, $elapsed, sprintf('1 MB %s element, pcre.jit=%s, took %.2f s', $kind, $mode, $elapsed));
+                    self::assertStringStartsWith($status . '<faultstring>NIF [redacted] ', $result, $kind . ' jit=' . $mode);
+                    self::assertStringEndsWith(' [redacted]</faultstring>' . $status, $result, $kind . ' jit=' . $mode);
+                    self::assertStringNotContainsString(self::CANARY_NIF, $result);
+                    fwrite(STDERR, sprintf("[redaction] 1 MB %s element, pcre.jit=%s: %.3f s\n", $kind, $mode, $elapsed));
+                }
+            }
+        } finally {
+            ini_set('pcre.jit', (string) $jit);
+        }
+    }
+
+    public function testMalformedNestingIsRedactedToTheEnd(): void
+    {
+        // ZFS-v3-I1: an unclosed element interrupted by a nested, mismatched or self-closing tag of these elements
+        // (malformed XML) is redacted to the end of the body; a new element of its own kind still ends it.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('N-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        foreach (['<DescripcionErrorRegistro>b</DescripcionErrorRegistro>', '<DescripcionErrorRegistro/>', '</DescripcionErrorRegistro>', '<faultstring/>', '</tikR:faultstring >'] as $inner) {
+            $result = $redactor->redactRaw('<x>ok</x><faultstring>a ' . $inner . ' NIF ' . self::CANARY_NIF . '</faultstring><x>' . self::CANARY_NIF . '</x>', [$record]);
+
+            self::assertStringStartsWith('<x>ok</x><faultstring>a ', $result, $inner);
+            self::assertStringNotContainsString(self::CANARY_NIF, $result, $inner);
+        }
+        self::assertSame('<faultstring>NIF [redacted] <faultstring>ok</faultstring><x>z</x>', $redactor->redactRaw('<faultstring>NIF ' . self::CANARY_NIF . ' <faultstring>ok</faultstring><x>z</x>', [$record]));
+        // An opening tag that cannot be read (a "<" inside it) is redacted to the end too; a stray closing tag, other
+        // names and a self-closing element swallow nothing.
+        self::assertSame('<x>ok</x>&lt;faultstring a="&lt;b&gt;"&gt;NIF [redacted]', $redactor->redactRaw('<x>ok</x><faultstring a="<b>">NIF ' . self::CANARY_NIF, [$record]));
+        $other = '</faultstring><faultstring-x>' . self::CANARY_NIF . '</faultstring-x><faultstring/><x>' . self::CANARY_NIF . '</x>';
+        self::assertSame($other, $redactor->redactRaw($other, [$record]));
+    }
+
     public function testRedactorKeepsShortValuesAndTextWithoutRecipients(): void
     {
         $redactor = new RecipientRedactor();
