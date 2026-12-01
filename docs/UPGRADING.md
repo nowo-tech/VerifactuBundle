@@ -57,6 +57,9 @@ composer update nowo-tech/verifactu-bundle
   rejects CuotaRepercutida off by more than ±10.00 € with error 1142 ("Validaciones" v1.2.2, 08/04/2026, §15.7); the
   bundle refuses smaller differences by default, before the record is chained. S2, N1, N2 and exempt lines are not
   checked.
+- **Rectifying records (R1 – R5) are not refused** on these amounts, even with `strict`: a difference is only logged
+  as a warning. §15.7 makes an exception ("excepto si TipoRectificativa …") whose full wording is pending
+  confirmation; a later release may refuse them once it is confirmed.
 - **Tolerance.** By default 0.01 € per invoice line (`BillingRecord::$lines`) with the breakdown's rate, at least
   0.01 €, so invoices that round per line still pass; capped by `amount_tolerance_cap` (default `10.00`, the AEAT
   margin). If you round differently (for example per unit), set a fixed tolerance:

@@ -52,6 +52,8 @@ base × rate; see [UPGRADING](UPGRADING.md#to-1120).
   `validation.tax_breakdown.surcharge_amount.mismatch`, 7 locales). The sign of the base is kept (negative rectifying
   lines), halves round away from zero, and the arithmetic runs in integer cents or bcmath, never float. S2, N1, N2 and
   exempt lines are not checked. Without `strict` nothing is refused: a difference is logged as a warning (`logger`).
+  Rectifying records (R1 – R5) are only warned about, also with `strict`: §15.7 excepts some TipoRectificativa
+  ("excepto si TipoRectificativa …") and that wording is pending confirmation.
   Source: AEAT "Sistemas Informáticos de Facturación y Sistemas VERI\*FACTU — Validaciones" v1.2.2 (08/04/2026),
   §15.7 CuotaRepercutida: `[CuotaRepercutida] = ([BaseImponibleOimporteNoSujeto] * TipoImpositivo) / 100 +/- 10,00
   euros`, rejected with error 1142 (list of error codes, "rechazo de la factura"). That document has no amount rule for

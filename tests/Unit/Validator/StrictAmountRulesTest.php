@@ -76,10 +76,26 @@ final class StrictAmountRulesTest extends TestCase
     {
         $validator = $this->validator();
 
+        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '-100.00', '-21.00')])));
+        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '-0.50', '-0.11', surchargeRate: '5.2', surchargeAmount: '-0.03')])));
+        self::assertSame([self::TAX_MISMATCH], $validator->validate($this->record([new TaxBreakdown('01', '21', '-100.00', '21.00')])));
+        self::assertSame([self::TAX_MISMATCH], $validator->validate($this->record([new TaxBreakdown('01', '21', '-0.50', '-0.13')])));
+    }
+
+    public function testRectifyingRecordsAreOnlyWarnedAboutEvenInStrictMode(): void
+    {
+        // Pending confirmation of the §15.7 exception "excepto si TipoRectificativa …": R1 – R5 are never refused on amounts.
+        $logger    = new RecordingLogger();
+        $validator = new AeatBusinessRulesValidator(new SpanishTaxIdValidator(), new IdentityTranslator(), true, logger: $logger);
+
         self::assertSame([], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-100.00', '-21.00')])));
-        self::assertSame([], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-0.50', '-0.11', surchargeRate: '5.2', surchargeAmount: '-0.03')])));
-        self::assertSame([self::TAX_MISMATCH], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-100.00', '21.00')])));
-        self::assertSame([self::TAX_MISMATCH], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-0.50', '-0.13')])));
+        self::assertSame([], $logger->records);
+
+        self::assertSame([], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-100.00', '21.00', surchargeRate: '5.2', surchargeAmount: '-6.00')])));
+        self::assertCount(2, $logger->records);
+        self::assertSame(LogLevel::WARNING, $logger->records[0]['level']);
+        self::assertSame(['field' => 'CuotaRepercutida', 'invoice' => 'R-1', 'declared' => '21.00', 'expected' => '-21.00', 'tolerance' => '0.01'], $logger->records[0]['context']);
+        self::assertSame('CuotaRecargoEquivalencia', $logger->records[1]['context']['field']);
     }
 
     public function testSurchargeLinesAreChecked(): void
@@ -167,7 +183,7 @@ final class StrictAmountRulesTest extends TestCase
 
             self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '999999999999.99', '210000000000.00')])));
             self::assertSame([self::TAX_MISMATCH], $validator->validate($this->record([new TaxBreakdown('01', '21', '999999999999.99', '209999999999.97')])));
-            self::assertSame([], $validator->validate($this->rectifying([new TaxBreakdown('01', '21', '-12345.50', '-2592.56')])));
+            self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '-12345.50', '-2592.56')])));
         }
     }
 

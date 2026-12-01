@@ -36,7 +36,8 @@ use function sprintf;
  * round_half_up(BaseImponibleOimporteNoSujeto × TipoRecargoEquivalencia / 100, 2), within the tolerance (default
  * 0.01 € per invoice line of the breakdown's rate, at least 0.01 €), capped by the AEAT margin of ±10.00 € ("Validaciones
  * y errores" v1.2.2, 08/04/2026, §15.7, error 1142). With `$strict` a difference refuses the record; without it, it is
- * only logged as a warning. Integer cents or bcmath (TaxAmountCalculator), never float.
+ * only logged as a warning, and so is it on rectifying records (R1 – R5) even with `$strict`, until the §15.7 exception
+ * "excepto si TipoRectificativa …" is confirmed. Integer cents or bcmath (TaxAmountCalculator), never float.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
@@ -400,18 +401,21 @@ final class AeatBusinessRulesValidator
             return [];
         }
 
+        // Rectifying records (R1 – R5) are only warned about, even in strict mode: §15.7 makes an exception for some
+        // TipoRectificativa whose wording is pending confirmation.
+        $refuse    = $this->strict && !in_array(strtoupper(trim($record->invoiceType)), self::RECTIFYING_TYPES, true);
         $tolerance = $this->toleranceFor($breakdown, $record);
         $keys      = [];
-        if ($this->differs('CuotaRepercutida', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record)) {
+        if ($this->differs('CuotaRepercutida', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record, $refuse)) {
             $keys[] = 'validation.tax_breakdown.tax_amount.mismatch';
         }
         if ($breakdown->surchargeRate !== null && $breakdown->surchargeAmount !== null
-            && $this->differs('CuotaRecargoEquivalencia', $breakdown->taxBase, $breakdown->surchargeRate, $breakdown->surchargeAmount, $tolerance, $record)
+            && $this->differs('CuotaRecargoEquivalencia', $breakdown->taxBase, $breakdown->surchargeRate, $breakdown->surchargeAmount, $tolerance, $record, $refuse)
         ) {
             $keys[] = 'validation.tax_breakdown.surcharge_amount.mismatch';
         }
 
-        return $this->strict ? $keys : [];
+        return $refuse ? $keys : [];
     }
 
     /**
@@ -436,10 +440,10 @@ final class AeatBusinessRulesValidator
     }
 
     /**
-     * Whether a declared amount differs from round_half_up(base × rate / 100, 2) by more than the tolerance; outside
-     * strict mode the difference is logged as a warning.
+     * Whether a declared amount differs from round_half_up(base × rate / 100, 2) by more than the tolerance; when the
+     * difference does not refuse the record (outside strict mode, or a rectifying record) it is logged as a warning.
      */
-    private function differs(string $field, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record): bool
+    private function differs(string $field, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record, bool $refuse): bool
     {
         $expected = $this->calculator->expectedCents($base, $rate);
         $declared = $this->calculator->cents($amount);
@@ -447,8 +451,8 @@ final class AeatBusinessRulesValidator
             return false;
         }
 
-        if (!$this->strict) {
-            $this->logger?->warning('Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}); strict validation would refuse it.', [
+        if (!$refuse) {
+            $this->logger?->warning('Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}); not refused (strict mode off, or a rectifying record).', [
                 'field'     => $field,
                 'invoice'   => $record->invoiceSeriesNumber,
                 'declared'  => TaxAmountCalculator::format($declared),
