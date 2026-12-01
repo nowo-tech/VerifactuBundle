@@ -52,6 +52,30 @@ final class ConfigurationTest extends TestCase
         }
     }
 
+    public function testAmountToleranceOptions(): void
+    {
+        $defaults = (new Processor())->processConfiguration(new Configuration(), [[]]);
+        self::assertNull($defaults['validation']['amount_tolerance']);
+        self::assertSame('10.00', $defaults['validation']['amount_tolerance_cap']);
+
+        $custom = (new Processor())->processConfiguration(new Configuration(), [['validation' => ['amount_tolerance' => 0.05, 'amount_tolerance_cap' => 2]]]);
+        self::assertSame('0.05', $custom['validation']['amount_tolerance']);
+        self::assertSame('2', $custom['validation']['amount_tolerance_cap']);
+        // The cap cannot exceed the AEAT margin (§15.7, ZFU-I4).
+        foreach (['10', '10.0', '10.00', '0'] as $cap) {
+            self::assertSame($cap, (new Processor())->processConfiguration(new Configuration(), [['validation' => ['amount_tolerance_cap' => $cap]]])['validation']['amount_tolerance_cap']);
+        }
+
+        foreach ([['amount_tolerance' => '-0.01'], ['amount_tolerance' => '0.005'], ['amount_tolerance' => true], ['amount_tolerance_cap' => 'ten'], ['amount_tolerance_cap' => null], ['amount_tolerance_cap' => '10.01'], ['amount_tolerance_cap' => 11]] as $validation) {
+            try {
+                (new Processor())->processConfiguration(new Configuration(), [['validation' => $validation]]);
+                self::fail('Accepted ' . json_encode($validation));
+            } catch (InvalidConfigurationException $exception) {
+                self::assertStringContainsString('validation.amount_tolerance', $exception->getMessage());
+            }
+        }
+    }
+
     public function testDoctrineTablePrefixDefaultsToEmpty(): void
     {
         $config = (new Processor())->processConfiguration(new Configuration(), [[]]);

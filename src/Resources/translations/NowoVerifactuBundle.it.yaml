@@ -56,3 +56,10 @@ validation:
     surcharge:
       invalid: 'Il recargo de equivalencia richiede l''aliquota (fino a 3 cifre e 2 decimali) e l''importo, ed è ammesso solo su righe IVA soggette e non esenti (S1, imposta 01).'
       rate_mismatch: 'L''aliquota del recargo de equivalencia non corrisponde all''aliquota IVA della riga (21 % → 5,2 o 1,75; 10 % → 1,4; 4 % → 0,5).'
+    tax_amount:
+      mismatch: 'L''imposta (CuotaRepercutida) non corrisponde alla base × l''aliquota, arrotondata al centesimo, entro la tolleranza configurata.'
+    surcharge_amount:
+      mismatch: 'L''importo del recargo de equivalencia non corrisponde alla base × l''aliquota del recargo, arrotondato al centesimo, entro la tolleranza configurata.'
+    amount:
+      unverifiable: 'Una base, aliquota o importo di una riga soggetta (S1) non è un numero AEAT valido (importi: fino a 12 cifre e 2 decimali; aliquote: fino a 3 cifre e 2 decimali), quindi l''imposta non può essere verificata.'
+      sign_mismatch: 'L''imposta o il recargo de equivalencia devono avere lo stesso segno della base.'

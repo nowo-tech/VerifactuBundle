@@ -14,10 +14,16 @@ use function array_map;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function explode;
 use function implode;
+use function is_float;
+use function is_int;
 use function is_string;
+use function preg_match;
 use function sort;
 use function sprintf;
+use function str_pad;
+use function trim;
 
 /**
  * Veri*Factu bundle configuration tree.
@@ -132,6 +138,30 @@ final class Configuration implements ConfigurationInterface
                         ->booleanNode('strict')
                             ->info('Also reject records the AEAT rejects for a field 1.5 could not send: recipients on F1, F3, R1 – R4 and TipoRectificativa on R1 – R5 (validations v1.2.2, §3.1.3 items 3 and 13). Recommended; false keeps 1.5 behaviour.')
                             ->defaultFalse()
+                        ->end()
+                        ->scalarNode('amount_tolerance')
+                            ->beforeNormalization()
+                                ->ifTrue(static fn (mixed $value): bool => is_int($value) || is_float($value))
+                                ->then(static fn (int|float $value): string => (string) $value)
+                            ->end()
+                            ->info('1.12: tolerance per DetalleDesglose line when checking CuotaRepercutida and CuotaRecargoEquivalencia against base × rate (strict refuses, otherwise a warning is logged), e.g. "0.05". Null = 0.01 per invoice line of the breakdown\'s rate, at least 0.01.')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn (mixed $value): bool => $value !== null && !self::isTolerance($value))
+                                ->thenInvalid('validation.amount_tolerance must be null or a non-negative amount with up to 2 decimals, e.g. "0.05"; %s given.')
+                            ->end()
+                        ->end()
+                        ->scalarNode('amount_tolerance_cap')
+                            ->beforeNormalization()
+                                ->ifTrue(static fn (mixed $value): bool => is_int($value) || is_float($value))
+                                ->then(static fn (int|float $value): string => (string) $value)
+                            ->end()
+                            ->info('1.12: the largest amount tolerance, at most the AEAT margin of ±10.00 € (Validaciones y errores v1.2.2, §15.7, error 1142; higher values are refused). Default: 10.00.')
+                            ->defaultValue('10.00')
+                            ->validate()
+                                ->ifTrue(static fn (mixed $value): bool => !self::isTolerance($value) || !self::isWithinAeatMargin($value))
+                                ->thenInvalid('validation.amount_tolerance_cap must be a non-negative amount with up to 2 decimals and at most the AEAT margin of 10.00, e.g. "10.00"; %s given.')
+                            ->end()
                         ->end()
                     ->end()
                 ->end()
@@ -307,5 +337,23 @@ final class Configuration implements ConfigurationInterface
         sort($conflicts);
 
         return $conflicts;
+    }
+
+    /**
+     * A tolerance: a non-negative amount with up to 12 integer digits and 2 decimals (AEAT ImporteSgn12.2 without sign).
+     */
+    private static function isTolerance(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/^\d{1,12}(\.\d{1,2})?$/D', trim($value)) === 1;
+    }
+
+    /**
+     * Whether a tolerance (already isTolerance()) is at most the AEAT margin of 10.00 (§15.7).
+     */
+    private static function isWithinAeatMargin(mixed $value): bool
+    {
+        [$integer, $decimals] = explode('.', trim(is_string($value) ? $value : '') . '.');
+
+        return (int) $integer * 100 + (int) str_pad($decimals, 2, '0') <= 1000;
     }
 }

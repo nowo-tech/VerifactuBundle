@@ -316,13 +316,64 @@ final class RecipientRedactionCanaryTest extends TestCase
         }
     }
 
+    public function testClosingTagsMayHaveWhiteSpaceBeforeTheBracket(): void
+    {
+        // ZFS-v4-I1: a valid "</faultstring >" ends the element; the statuses after it survive.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('W-2', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        $status   = '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro><tikR:CSV>A-B12</tikR:CSV>';
+        foreach (['</faultstring >', "</env:faultstring\n\t>", "</faultstring\r\n>", '</tikR:DescripcionErrorRegistro  >'] as $close) {
+            $open   = str_contains($close, 'Descripcion') ? '<tikR:DescripcionErrorRegistro>' : '<faultstring>';
+            $result = $redactor->redactRaw($open . 'NIF ' . self::CANARY_NIF . $close . $status, [$record]);
+
+            self::assertSame($open . 'NIF [redacted]' . $close . $status, $result, $close);
+        }
+    }
+
+    public function testOnlyXmlWhiteSpaceMayPrecedeTheClosingBracket(): void
+    {
+        // ZFU-I1: a form feed or vertical tab is not XML white space: the element runs to the end of the body.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('W-3', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        foreach (["\f", "\v"] as $space) {
+            $result = $redactor->redactRaw('<faultstring>a</faultstring' . $space . '> NIF ' . self::CANARY_NIF . '<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro>', [$record]);
+
+            self::assertStringStartsWith('<faultstring>a', $result);
+            self::assertStringNotContainsString(self::CANARY_NIF, $result);
+            self::assertStringNotContainsString('<tikR:EstadoRegistro>', $result);
+        }
+    }
+
+    public function testCdataAndCommentsInsideAnElementAreRedactedToTheEnd(): void
+    {
+        // ZFS-v4-I2: a CDATA section or a comment may hide a closing tag; the rest of the body is redacted.
+        $redactor = new RecipientRedactor();
+        $record   = $this->record('C-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
+        foreach ([
+            '<faultstring>a <![CDATA[x</faultstring>NIF ' . self::CANARY_NIF . ']]></faultstring><x>ok</x>',
+            '<tikR:DescripcionErrorRegistro>a <!-- </tikR:DescripcionErrorRegistro> -->NIF ' . self::CANARY_NIF . '</tikR:DescripcionErrorRegistro>',
+            '<faultstring>a <![CDATA[NIF ' . self::CANARY_NIF . ']]><faultstring>b</faultstring>',
+            '<faultstring>a <!--x--> NIF ' . self::CANARY_NIF . '</faultstring>',
+            // ZFU-I2: a processing instruction hiding a closing tag.
+            '<faultstring>a <?pi </faultstring>NIF ' . self::CANARY_NIF . ' ?></faultstring><x>ok</x>',
+        ] as $body) {
+            $result = $redactor->redactRaw($body, [$record]);
+
+            self::assertStringNotContainsString(self::CANARY_NIF, $result, $body);
+            self::assertStringContainsString('[redacted]', $result, $body);
+            self::assertStringNotContainsString('</faultstring><x>ok</x>', $result, $body);
+        }
+        // Outside the redacted elements CDATA and comments change nothing.
+        self::assertSame('<!-- c --><faultstring>NIF [redacted]</faultstring><![CDATA[x]]>', $redactor->redactRaw('<!-- c --><faultstring>NIF ' . self::CANARY_NIF . '</faultstring><![CDATA[x]]>', [$record]));
+    }
+
     public function testMalformedNestingIsRedactedToTheEnd(): void
     {
         // ZFS-v3-I1: an unclosed element interrupted by a nested, mismatched or self-closing tag of these elements
         // (malformed XML) is redacted to the end of the body; a new element of its own kind still ends it.
         $redactor = new RecipientRedactor();
         $record   = $this->record('N-1', Recipient::withNif(self::CANARY_NAME, self::CANARY_NIF));
-        foreach (['<DescripcionErrorRegistro>b</DescripcionErrorRegistro>', '<DescripcionErrorRegistro/>', '</DescripcionErrorRegistro>', '<faultstring/>', '</tikR:faultstring >'] as $inner) {
+        foreach (['<DescripcionErrorRegistro>b</DescripcionErrorRegistro>', '<DescripcionErrorRegistro/>', '</DescripcionErrorRegistro>', '<faultstring/>', '</tikR:faultstring x>'] as $inner) {
             $result = $redactor->redactRaw('<x>ok</x><faultstring>a ' . $inner . ' NIF ' . self::CANARY_NIF . '</faultstring><x>' . self::CANARY_NIF . '</x>', [$record]);
 
             self::assertStringStartsWith('<x>ok</x><faultstring>a ', $result, $inner);

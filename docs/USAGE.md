@@ -483,6 +483,7 @@ new BillingRecord(
 | ClaveRegimen | `TaxBreakdown::$regimeKey` or `xml.default_regime_key` | AEAT list L8A; rejected without it for IVA from 2027 (§15.6). |
 | CalificacionOperacion / OperacionExenta | `qualification` / `exemption` | One of them; S2 with rate and tax 0; N1, N2, E1 – E8 without rate nor tax (§15.4, §15.5). |
 | TipoRecargoEquivalencia / CuotaRecargoEquivalencia (1.11) | `surchargeRate` / `surchargeAmount` | Both or neither; only on S1 IVA lines (Impuesto 01 or none); with `strict`, the RE rate of the line's IVA rate (21 → 5.2 or 1.75, 10 → 1.4, 4 → 0.5). |
+| CuotaRepercutida / CuotaRecargoEquivalencia amounts (1.12) | `taxAmount` / `surchargeAmount` | With `strict`, on S1 lines: round_half_up(base × rate / 100, 2) within `validation.amount_tolerance` (default 0.01 per invoice line of the rate), capped at the AEAT margin of ±10.00 € (§15.7, error 1142), with the sign of the base (error 1143); otherwise, and on TipoRectificativa I or R2 / R3 ("excepto si TipoRectificativa = "I" o TipoFactura "R2","R3"", §15.7), a logged warning. |
 
 Set `nowo_verifactu.validation.strict: true` to refuse F1 / F3 / R1 – R4 without recipients and R1 – R5 without
 TipoRectificativa before anything is chained. The element order and types follow the official

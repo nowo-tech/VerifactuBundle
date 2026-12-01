@@ -56,3 +56,10 @@ validation:
     surcharge:
       invalid: 'Der Recargo de equivalencia braucht den Satz (bis zu 3 Stellen und 2 Dezimalstellen) und den Betrag und ist nur auf steuerpflichtigen, nicht befreiten Mehrwertsteuerzeilen erlaubt (S1, Steuer 01).'
       rate_mismatch: 'Der Satz des Recargo de equivalencia passt nicht zum Mehrwertsteuersatz der Zeile (21 % → 5,2 oder 1,75; 10 % → 1,4; 4 % → 0,5).'
+    tax_amount:
+      mismatch: 'Der Steuerbetrag (CuotaRepercutida) entspricht nicht der Bemessungsgrundlage × dem Steuersatz, auf Cent gerundet, innerhalb der eingestellten Toleranz.'
+    surcharge_amount:
+      mismatch: 'Der Betrag des Recargo de equivalencia entspricht nicht der Bemessungsgrundlage × dem Recargo-Satz, auf Cent gerundet, innerhalb der eingestellten Toleranz.'
+    amount:
+      unverifiable: 'Eine Bemessungsgrundlage, ein Satz oder ein Betrag einer steuerpflichtigen Zeile (S1) ist keine gültige AEAT-Zahl (Beträge: bis zu 12 Stellen und 2 Dezimalstellen; Sätze: bis zu 3 Stellen und 2 Dezimalstellen), daher kann die Steuer nicht geprüft werden.'
+      sign_mismatch: 'Der Steuer- oder Recargo-de-equivalencia-Betrag muss dasselbe Vorzeichen wie seine Bemessungsgrundlage haben.'

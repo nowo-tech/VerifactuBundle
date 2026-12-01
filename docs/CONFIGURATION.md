@@ -28,7 +28,9 @@ nowo_verifactu:
     chain_administration:
         access_checker: null     # service id of your ChainAdministrationAccessCheckerInterface (1.11; null = deny every call)
     validation:
-        strict: false            # also reject records without recipients (F1, F3, R1 – R4) or TipoRectificativa (R1 – R5)
+        strict: false            # also reject records without recipients (F1, F3, R1 – R4) or TipoRectificativa (R1 – R5), and tax amounts off base × rate (1.12)
+        amount_tolerance: null   # 1.12: tolerance per tax line, e.g. '0.05' (null = 0.01 per invoice line of the rate, at least 0.01)
+        amount_tolerance_cap: '10.00' # 1.12: never above this; at most 10.00, the AEAT margin (Validaciones v1.2.2 §15.7, error 1142)
     xml:
         default_regime_key: null # ClaveRegimen for tax lines without one, e.g. '01' (null = omitted, as in 1.5)
     hash_chain:
@@ -205,6 +207,27 @@ R1 – R5 need TipoRectificativa (AEAT "Validaciones y errores" v1.2.2, §3.1.3 
 `validation.strict: true` to refuse such records before they are chained (recommended). ClaveRegimen is optional in the
 schema but the AEAT warns when an IVA line has none and rejects it from 2027-01-01 (§15.6): pass it per line or set
 `xml.default_regime_key` (for example `'01'`, general regime).
+
+Tax amounts (1.12): with `validation.strict: true`, each S1 tax line (no OperacionExenta) must carry CuotaRepercutida =
+round_half_up(base × TipoImpositivo / 100, 2) and CuotaRecargoEquivalencia = round_half_up(base ×
+TipoRecargoEquivalencia / 100, 2), within `validation.amount_tolerance`, and with the sign of the base (a zero amount
+or base has no sign). The AEAT rejects CuotaRepercutida off by more than ±10.00 € with error 1142 and with the opposite
+sign to the base with error 1143 ("Validaciones" v1.2.2 of 08/04/2026, §15.7); the bundle applies both rules to
+CuotaRecargoEquivalencia too. The arithmetic is exact (cents or bcmath) and the numbers follow the XSD
+(`ImporteSgn12.2Type`, `Tipo2.2Type`: a leading `+` and a trailing dot such as `99.` are valid, `.5` is not); with
+`strict`, a non-empty base, rate or amount of an S1 line that is not such a number is refused, since it cannot be
+checked. S2, N1, N2 and exempt lines are not checked. Without `strict` every failure is only logged as a warning.
+
+As §15.7 says, the amount "deberá validarse (excepto si TipoRectificativa = "I" o TipoFactura "R2","R3")": rectifying
+records by differences (TipoRectificativa I) and invoices R2 or R3 are never refused on these amounts, only logged as
+a warning. R1, R4 and R5 by substitution (S) are refused like any other invoice.
+
+Tolerance: `amount_tolerance` null (default) gives each breakdown line 0.01 € per invoice line (`BillingRecord::$lines`)
+whose tax rate equals the breakdown's TipoImpositivo, at least 0.01 €. Lines are counted once per record, by rate: two
+breakdown lines with the same rate (for example under two ClaveRegimen) both get the full count, which is generous by
+design. A fixed `amount_tolerance` (for example `'0.05'`) replaces that count. Either is capped by
+`amount_tolerance_cap` (default `10.00`), which itself may not exceed the AEAT margin of 10.00 €: higher values are
+refused when the container is built.
 
 ### Batch submission (1.7)
 

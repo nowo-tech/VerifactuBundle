@@ -56,3 +56,10 @@ validation:
     surcharge:
       invalid: 'Le recargo de equivalencia exige le taux (jusqu''à 3 chiffres et 2 décimales) et le montant, et n''est admis que sur les lignes de TVA assujetties et non exonérées (S1, impôt 01).'
       rate_mismatch: 'Le taux du recargo de equivalencia ne correspond pas au taux de TVA de la ligne (21 % → 5,2 ou 1,75 ; 10 % → 1,4 ; 4 % → 0,5).'
+    tax_amount:
+      mismatch: 'Le montant de taxe (CuotaRepercutida) ne correspond pas à la base × le taux, arrondi au centime, dans la tolérance configurée.'
+    surcharge_amount:
+      mismatch: 'Le montant du recargo de equivalencia ne correspond pas à la base × le taux du recargo, arrondi au centime, dans la tolérance configurée.'
+    amount:
+      unverifiable: 'Une base, un taux ou un montant d''une ligne assujettie (S1) n''est pas un nombre AEAT valide (montants : jusqu''à 12 chiffres et 2 décimales ; taux : jusqu''à 3 chiffres et 2 décimales), la taxe ne peut donc pas être vérifiée.'
+      sign_mismatch: 'Le montant de taxe ou de recargo de equivalencia doit avoir le même signe que sa base.'
