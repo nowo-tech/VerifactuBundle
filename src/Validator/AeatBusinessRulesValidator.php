@@ -6,6 +6,7 @@ namespace Nowo\VerifactuBundle\Validator;
 
 use InvalidArgumentException;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\CodeNormalizer;
 use Nowo\VerifactuBundle\Model\Recipient;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\RectificationAmount;
@@ -236,12 +237,12 @@ final class AeatBusinessRulesValidator
      */
     private function altaFieldErrors(BillingRecord $record): array
     {
-        $type       = strtoupper(trim($record->invoiceType));
+        $type       = CodeNormalizer::invoiceType($record->invoiceType);
         $rectifying = in_array($type, self::RECTIFYING_TYPES, true);
         $keys       = [];
 
         // §3.1.3 item 3: TipoRectificativa only, and (strict) always, on R1 – R5.
-        $rectificationType = $record->rectificationType === null ? '' : strtoupper(trim($record->rectificationType));
+        $rectificationType = CodeNormalizer::rectificationType($record->rectificationType);
         if ($rectificationType !== '' && (!$rectifying || !in_array($rectificationType, [BillingRecord::RECTIFICATION_BY_SUBSTITUTION, BillingRecord::RECTIFICATION_BY_DIFFERENCES], true))) {
             $keys[] = 'validation.rectification_type.invalid';
         }
@@ -400,7 +401,7 @@ final class AeatBusinessRulesValidator
      * record, except where "Validaciones" v1.2.2 §15.7 does not validate the amount: "excepto si TipoRectificativa = "I"
      * o TipoFactura "R2", "R3"". Otherwise (and in those cases) it is logged as a warning. An S1 base, rate or amount
      * that is not an AEAT number (ImporteSgn12.2 / Tipo2.2) cannot be checked and fails the same way; empty values are
-     * left to the other rules. S2, N1, N2 and exempt lines are not checked.
+     * left to the other rules, except an empty TipoImpositivo, which strict mode refuses. S2, N1, N2 and exempt lines are not checked.
      *
      * @param array<int, int> $lineCounts invoice lines per rate in hundredths (lineCounts())
      *
@@ -413,7 +414,13 @@ final class AeatBusinessRulesValidator
             return [];
         }
 
-        $refuse    = $this->strict && !$this->isExemptFromAmountCheck($record);
+        $refuse = $this->strict && !$this->isExemptFromAmountCheck($record);
+        if (trim($breakdown->taxRate) === '') {
+            // ZFU-v-I3: an S1 line without TipoImpositivo cannot be checked; strict refuses it, otherwise it is logged.
+            $this->warn($refuse, 'Verifactu: Cuota check: CuotaRepercutida of invoice {invoice} cannot be checked: the S1 line has an empty TipoImpositivo.', ['field' => 'TipoImpositivo', 'invoice' => $record->invoiceSeriesNumber]);
+
+            return $refuse ? ['validation.tax_breakdown.amount.unverifiable'] : [];
+        }
         $tolerance = $this->toleranceFor($breakdown, $lineCounts);
         $keys      = [
             ...$this->amountCheck('CuotaRepercutida', 'tax_amount', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record, $refuse),
@@ -428,8 +435,8 @@ final class AeatBusinessRulesValidator
      */
     private function isExemptFromAmountCheck(BillingRecord $record): bool
     {
-        return strtoupper(trim((string) $record->rectificationType)) === BillingRecord::RECTIFICATION_BY_DIFFERENCES
-            || in_array(strtoupper(trim($record->invoiceType)), ['R2', 'R3'], true);
+        return CodeNormalizer::rectificationType($record->rectificationType) === BillingRecord::RECTIFICATION_BY_DIFFERENCES
+            || in_array(CodeNormalizer::invoiceType($record->invoiceType), ['R2', 'R3'], true);
     }
 
     /**
@@ -478,14 +485,14 @@ final class AeatBusinessRulesValidator
      */
     private function amountCheck(string $field, string $kind, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record, bool $refuse): array
     {
-        if (trim($base) === '' || trim($rate) === '' || trim($amount) === '') {
+        if ($base === '' || $rate === '' || $amount === '') {
             return [];
         }
         $context  = ['field' => $field, 'invoice' => $record->invoiceSeriesNumber];
         $expected = $this->calculator->expectedCents($base, $rate);
         $declared = $this->calculator->cents($amount);
         if ($expected === null || $declared === null) {
-            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} cannot be checked: the base, rate or amount is not an AEAT number.', $context);
+            $this->warn($refuse, 'Verifactu: Cuota check: {field} of invoice {invoice} cannot be checked: the base, rate or amount is not an AEAT number.', $context);
 
             return ['validation.tax_breakdown.amount.unverifiable'];
         }
@@ -493,11 +500,11 @@ final class AeatBusinessRulesValidator
         $keys      = [];
         $baseCents = (int) $this->calculator->cents($base);
         if (($baseCents > 0 && $declared < 0) || ($baseCents < 0 && $declared > 0)) {
-            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} has the opposite sign to its base.', $context);
+            $this->warn($refuse, 'Verifactu: Cuota check: {field} of invoice {invoice} has the opposite sign to its base.', $context);
             $keys[] = 'validation.tax_breakdown.amount.sign_mismatch';
         }
         if (abs($declared - $expected) > $tolerance) {
-            $this->warn($refuse, 'Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}).', [
+            $this->warn($refuse, 'Verifactu: Cuota check: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}).', [
                 ...$context,
                 'declared'  => TaxAmountCalculator::format($declared),
                 'expected'  => TaxAmountCalculator::format($expected),

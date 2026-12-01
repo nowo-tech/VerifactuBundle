@@ -14,7 +14,6 @@ use function ltrim;
 use function preg_match;
 use function str_pad;
 use function substr;
-use function trim;
 
 use const STR_PAD_LEFT;
 
@@ -23,7 +22,9 @@ use const STR_PAD_LEFT;
  * through float.
  *
  * Amounts are AEAT ImporteSgn12.2 strings (optional "+" or "-", up to 12 integer digits, an optional dot with up to 2
- * decimals, so "99." is valid) and rates Tipo2.2 percentages (up to 3 integer digits, same decimals), as the XSD says. The base keeps its sign (rectifying records may be negative)
+ * decimals, so "99." is valid) and rates Tipo2.2 percentages (up to 3 integer digits, same decimals), as the XSD says.
+ * Surrounding white space or NUL is not trimmed: the value is refused (ZFU-v-I2). The base keeps its sign (rectifying
+ * records may be negative)
  * and halves round away from zero, so a negative base gives the mirror of the positive one.
  *
  * With the bcmath extension the product is computed with bcmath; without it, with integers split so that no
@@ -64,7 +65,7 @@ final class TaxAmountCalculator
      */
     public function cents(string $amount): ?int
     {
-        if (preg_match(self::AMOUNT_PATTERN, trim($amount), $parts) !== 1) {
+        if (preg_match(self::AMOUNT_PATTERN, $amount, $parts) !== 1) {
             return null;
         }
         $cents = (int) ($parts[2] . str_pad($parts[3] ?? '', 2, '0'));
@@ -77,7 +78,7 @@ final class TaxAmountCalculator
      */
     public function rateHundredths(string $rate): ?int
     {
-        if (preg_match(self::RATE_PATTERN, trim($rate), $parts) !== 1) {
+        if (preg_match(self::RATE_PATTERN, $rate, $parts) !== 1) {
             return null;
         }
 

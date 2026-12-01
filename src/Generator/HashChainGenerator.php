@@ -6,6 +6,7 @@ namespace Nowo\VerifactuBundle\Generator;
 
 use Nowo\VerifactuBundle\Model\Amount;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\CodeNormalizer;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
@@ -85,7 +86,7 @@ final class HashChainGenerator
             'IDEmisorFactura'          => $this->normalize($record->issuerNif),
             'NumSerieFactura'          => $this->normalize($record->invoiceSeriesNumber),
             'FechaExpedicionFactura'   => $this->normalize($record->issueDate),
-            'TipoFactura'              => $this->normalize($record->invoiceType),
+            'TipoFactura'              => CodeNormalizer::invoiceType($record->invoiceType),
             'CuotaTotal'               => $amount($record->totalTaxAmount),
             'ImporteTotal'             => $amount($record->totalAmount),
             'Huella'                   => $this->normalize($record->previousHash ?? ''),

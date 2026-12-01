@@ -124,6 +124,47 @@ final class StrictAmountRulesTest extends TestCase
         self::assertSame([['field' => 'CuotaRepercutida', 'invoice' => 'S-1']], array_column($logger->records, 'context'));
     }
 
+    public function testValuesWithSurroundingWhiteSpaceOrNulAreUnverifiable(): void
+    {
+        // ZFU-v-I2: no silent trim; the value is refused in strict mode.
+        $validator = $this->validator();
+        foreach ([[' 100.00', '21', '21.00'], ['100.00', '21 ', '21.00'], ['100.00', '21', "21.00\0"], ['100.00', '21', "21.00\n"]] as [$base, $rate, $amount]) {
+            self::assertSame([self::UNVERIFIABLE], $validator->validate($this->record([new TaxBreakdown('01', $rate, $base, $amount)])), (string) json_encode([$base, $rate, $amount]));
+        }
+    }
+
+    public function testAnEmptyRateOnAnS1LineIsRefusedInStrictModeAndLoggedOtherwise(): void
+    {
+        // ZFU-v-I3.
+        $validator = $this->validator();
+        self::assertSame([self::UNVERIFIABLE], $validator->validate($this->record([new TaxBreakdown('01', '', '100.00', '21.00')])));
+        self::assertSame([self::UNVERIFIABLE], $validator->validate($this->record([new TaxBreakdown('01', '  ', '100.00', '21.00', qualification: 'S1')])));
+        // Not S1 or exempt: unchanged.
+        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '', '100.00', '0.00', qualification: 'N1')])));
+        // §15.7 exceptions are only warned about.
+        self::assertSame([], $validator->validate($this->rectifying([new TaxBreakdown('01', '', '-100.00', '-21.00')])));
+
+        $logger  = new RecordingLogger();
+        $lenient = new AeatBusinessRulesValidator(new SpanishTaxIdValidator(), new IdentityTranslator(), logger: $logger);
+        self::assertSame([], $lenient->validate($this->record([new TaxBreakdown('01', '', '100.00', '21.00')])));
+        self::assertCount(1, $logger->records);
+        self::assertSame(LogLevel::WARNING, $logger->records[0]['level']);
+        self::assertSame(['field' => 'TipoImpositivo', 'invoice' => 'S-1'], $logger->records[0]['context']);
+    }
+
+    public function testTheLogMessagesKeepALiteralSearchablePrefix(): void
+    {
+        // ZFU-v-I4: the UPGRADING hint searches for the literal text, which must not depend on PSR-3 interpolation.
+        $logger  = new RecordingLogger();
+        $lenient = new AeatBusinessRulesValidator(new SpanishTaxIdValidator(), new IdentityTranslator(), logger: $logger);
+        $lenient->validate($this->record([new TaxBreakdown('01', '21', '100', '20.00'), new TaxBreakdown('01', '21', '100', '-21.00'), new TaxBreakdown('01', 'x', '100', '21.00'), new TaxBreakdown('01', '', '100', '21.00')]));
+
+        self::assertCount(5, $logger->records);
+        foreach ($logger->records as $entry) {
+            self::assertStringStartsWith('Verifactu: Cuota check: ', $entry['message']);
+        }
+    }
+
     public function testOnlyTheRectificationsTheAeatDoesNotValidateAreWarnedAbout(): void
     {
         // ZFU-L1, §15.7: "deberá validarse (excepto si TipoRectificativa = "I" o TipoFactura "R2","R3")".
@@ -165,8 +206,9 @@ final class StrictAmountRulesTest extends TestCase
         self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '0', qualification: 'N1')])));
         self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '', qualification: 'N2')])));
         self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '0', exemption: 'E1')])));
-        // An S1 line without rate or amount is left to the other rules.
-        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '', '100', '')])));
+        // An S1 line without amount is left to the other rules; without rate it is refused (ZFU-v-I3).
+        self::assertSame([], $validator->validate($this->record([new TaxBreakdown('01', '21', '100', '')])));
+        self::assertSame([self::UNVERIFIABLE], $validator->validate($this->record([new TaxBreakdown('01', '', '100', '')])));
     }
 
     public function testOutsideStrictModeADifferenceIsOnlyLogged(): void
