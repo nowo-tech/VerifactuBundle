@@ -16,6 +16,7 @@ use Nowo\VerifactuBundle\Entity\BillingRecordEntry;
 use Nowo\VerifactuBundle\Model\AeatEnvironment;
 use Nowo\VerifactuBundle\Model\AeatRecordResponse;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\CodeNormalizer;
 use Nowo\VerifactuBundle\Model\RecordSubmissionStatus;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\StoredBillingRecord;
@@ -75,7 +76,7 @@ final class DoctrineBillingRecordStore implements BillingRecordStoreInterface, S
             'recordType'          => $record->recordType->value,
             'invoiceSeriesNumber' => trim($record->invoiceSeriesNumber),
             'issueDate'           => trim($record->issueDate),
-            'invoiceType'         => trim($record->invoiceType),
+            'invoiceType'         => CodeNormalizer::invoiceType($record->invoiceType),
             'totalTaxAmount'      => trim($record->totalTaxAmount),
             'totalAmount'         => trim($record->totalAmount),
             'generatedAt'         => trim($record->generatedAt),

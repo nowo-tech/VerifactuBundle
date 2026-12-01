@@ -219,6 +219,19 @@ final class HashChainGeneratorTest extends TestCase
         );
     }
 
+    public function testVerifyHashAcceptsTheTrimmedOnlyTipoFacturaOf1120(): void
+    {
+        // ZFU-v2-L2: 1.12.0 hashed TipoFactura trimmed but not upper-cased; a record chained that way must still verify.
+        $record      = new BillingRecord(RecordType::Alta, '89890001K', 'A-1', '01-01-2024', ' f1', '12.30', '123.40', '2024-01-01T19:20:30+01:00');
+        $legacy      = 'IDEmisorFactura=89890001K&NumSerieFactura=A-1&FechaExpedicionFactura=01-01-2024&TipoFactura=f1&CuotaTotal=12.30&ImporteTotal=123.40&Huella=&FechaHoraHusoGenRegistro=2024-01-01T19:20:30+01:00';
+        $legacyZeros = str_replace(['12.30', '123.40'], ['12.3', '123.4'], $legacy);
+
+        self::assertTrue($this->generator->verifyHash($record, strtoupper(hash('sha256', $legacy))));
+        self::assertTrue($this->generator->verifyHash($record, strtoupper(hash('sha256', $legacyZeros))));
+        self::assertTrue($this->generator->verifyHash($record, $this->generator->computeHash($record)));
+        self::assertFalse($this->generator->verifyHash($record, strtoupper(hash('sha256', 'other'))));
+    }
+
     public function testVerifyHashAcceptsTheHashOfVersionsBefore15WithoutTrailingZeros(): void
     {
         $record = new BillingRecord(RecordType::Alta, '89890001K', 'FAC-001', '09-07-2026', 'F1', '21.00', '121.30', '2026-07-09T16:00:00+02:00');

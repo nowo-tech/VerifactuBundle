@@ -6,6 +6,7 @@ namespace Nowo\VerifactuBundle\Generator;
 
 use Nowo\VerifactuBundle\Model\Amount;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\CodeNormalizer;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
@@ -58,8 +59,19 @@ final class HashChainGenerator
             return true;
         }
 
-        return $record->recordType === RecordType::Alta
-            && hash_equals($expected, strtoupper(hash('sha256', $this->buildAltaInputString($record, Amount::withoutTrailingZeros(...)))));
+        if ($record->recordType !== RecordType::Alta) {
+            return false;
+        }
+
+        // Also the forms 1.12.0 and earlier could have chained: amounts without insignificant zeros, and/or TipoFactura
+        // trimmed but not upper-cased (a record with validate_xsd off and a lower-case code).
+        foreach ([[Amount::withoutTrailingZeros(...), false], [Amount::canonical(...), true], [Amount::withoutTrailingZeros(...), true]] as [$amount, $trimOnly]) {
+            if (hash_equals($expected, strtoupper(hash('sha256', $this->buildAltaInputString($record, $amount, $trimOnly))))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -78,14 +90,15 @@ final class HashChainGenerator
 
     /**
      * @param callable(string): string $amount
+     * @param bool $trimOnly TipoFactura as VerifactuBundle 1.12.0 and earlier hashed it (trimmed, not upper-cased)
      */
-    private function buildAltaInputString(BillingRecord $record, callable $amount): string
+    private function buildAltaInputString(BillingRecord $record, callable $amount, bool $trimOnly = false): string
     {
         $fields = [
             'IDEmisorFactura'          => $this->normalize($record->issuerNif),
             'NumSerieFactura'          => $this->normalize($record->invoiceSeriesNumber),
             'FechaExpedicionFactura'   => $this->normalize($record->issueDate),
-            'TipoFactura'              => $this->normalize($record->invoiceType),
+            'TipoFactura'              => $trimOnly ? $this->normalize($record->invoiceType) : CodeNormalizer::invoiceType($record->invoiceType),
             'CuotaTotal'               => $amount($record->totalTaxAmount),
             'ImporteTotal'             => $amount($record->totalAmount),
             'Huella'                   => $this->normalize($record->previousHash ?? ''),

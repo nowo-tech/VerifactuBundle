@@ -40,6 +40,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Target 1.12.1 (patch). With `validation.strict: true`, an S1 line with an empty TipoImpositivo is now refused; see
+[UPGRADING](UPGRADING.md#to-1121).
+
+### Fixed
+
+- **Generator and hash read TipoFactura and TipoRectificativa like the validator (ZFU-v-I1).** A new
+  `CodeNormalizer` (trim, upper-case) is used by the business-rules validator, the XML generator and the hash chain,
+  so a padded or lower-case code is written and hashed as the validator reads it instead of relying on the XSD check
+  to refuse it first.
+- **No silent trim of amounts (ZFU-v-I2).** `TaxAmountCalculator` no longer trims: a base, rate or amount with
+  surrounding white space or NUL is not an AEAT number and is refused in strict mode (`amount.unverifiable`).
+- **Strict mode refuses an S1 line with an empty TipoImpositivo (ZFU-v-I3).** It used to be skipped. Without
+  `strict`, and for the §15.7 exceptions, it is only logged as a warning.
+
+- **Padded tolerance options still work (ZFU-v2-L1).** `amount_tolerance` and `amount_tolerance_cap` are trimmed again
+  before parsing, as `Configuration` accepts them.
+- **Older fingerprints still verify (ZFU-v2-L2).** `verifyHash()` also accepts the TipoFactura as 1.12.0 hashed it
+  (trimmed, not upper-cased), so a lower-case record chained with `validate_xsd: false` keeps verifying.
+- **Normalised TipoFactura is stored (ZFU-v2-I1)** by the Doctrine record store, so type filters match.
+
+### Changed
+
+- **Stable log prefix (ZFU-v-I4).** The warnings of the amount check now start with the literal text
+  `Verifactu: Cuota check:` (it was `Verifactu: {field} ...`, which only contained "Cuota" after PSR-3
+  placeholder interpolation). The UPGRADING hint searches for that prefix.
+
 ## [1.12.0] - 2026-12-01
 
 Target 1.12.0 (minor). Hosts with `validation.strict: true` may now get refusals for tax amounts that do not match

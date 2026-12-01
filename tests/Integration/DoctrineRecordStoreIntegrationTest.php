@@ -9,6 +9,7 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Nowo\VerifactuBundle\Entity\BillingRecordEntry;
 use Nowo\VerifactuBundle\Model\BillingRecord;
 use Nowo\VerifactuBundle\Model\HashChainState;
+use Nowo\VerifactuBundle\Model\Recipient;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\StoredBillingRecord;
 use Nowo\VerifactuBundle\Repository\BillingRecordStoreInterface;
@@ -79,6 +80,19 @@ final class DoctrineRecordStoreIntegrationTest extends KernelTestCase
 
         self::assertSame('FAC-2026-002', $this->hashChain()->getLastState('89890001K')?->invoiceSeriesNumber);
         self::assertCount(1, [...$this->store()->findByIssuer('89890001K')]);
+    }
+
+    public function testAPaddedLowerCaseInvoiceTypeIsStoredNormalised(): void
+    {
+        $record = new BillingRecord(RecordType::Alta, '89890001K', 'FAC-2026-009', '09-07-2026', ' f1 ', '21.00', '121.00', '2026-07-09T16:00:00+02:00', issuerName: 'Doctrine Test Issuer', operationDescription: 'Record store invoice', recipients: [Recipient::withNif('Cliente', '89890001K')]);
+
+        $result = $this->processor()->process($record);
+
+        self::assertSame([], $result['errors']);
+        $stored = [...$this->store()->findByIssuer('89890001K')];
+        self::assertCount(1, $stored);
+        self::assertSame('F1', $stored[0]->record->invoiceType);
+        self::assertStringContainsString('<TipoFactura>F1</TipoFactura>', (string) $stored[0]->record->xml);
     }
 
     public function testStoredChainIsVerifiedAndSubmissionOutcomeIsRecorded(): void

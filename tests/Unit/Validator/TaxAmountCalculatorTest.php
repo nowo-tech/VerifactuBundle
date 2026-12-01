@@ -70,7 +70,7 @@ final class TaxAmountCalculatorTest extends TestCase
             self::assertNull($calculator->rateHundredths($rate), $rate);
             self::assertNull($calculator->expectedCents('100', $rate), $rate);
         }
-        self::assertSame(-1230, $calculator->cents(' -12.3 '));
+        self::assertSame(-1230, $calculator->cents('-12.3'));
         self::assertSame(520, $calculator->rateHundredths('5.2'));
         // ZFU-L2: the XSD allows a leading "+" and a trailing dot.
         self::assertSame(9900, $calculator->cents('+99.00'));
@@ -78,6 +78,20 @@ final class TaxAmountCalculatorTest extends TestCase
         self::assertSame(-9900, $calculator->cents('-99.'));
         self::assertSame(2100, $calculator->rateHundredths('21.'));
         self::assertSame(2100, $calculator->expectedCents('+100.', '21.'));
+    }
+
+    public function testSurroundingWhiteSpaceAndNulAreRefusedNotTrimmed(): void
+    {
+        // ZFU-v-I2: the calculator no longer trims.
+        foreach ([true, false] as $bcMath) {
+            $calculator = new TaxAmountCalculator($bcMath);
+            foreach ([' 12.30', '12.30 ', "12.30\n", "\t12.30", "12.30\0", "\0", ' -12.3 '] as $value) {
+                self::assertNull($calculator->cents($value), (string) json_encode($value));
+                self::assertNull($calculator->rateHundredths($value), (string) json_encode($value));
+                self::assertNull($calculator->expectedCents($value, '21'), (string) json_encode($value));
+                self::assertNull($calculator->expectedCents('100', $value), (string) json_encode($value));
+            }
+        }
     }
 
     public function testFormat(): void

@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 1.12.1](#to-1121)
 - [To 1.12.0](#to-1120)
 - [To 1.11.1](#to-1111)
 - [To 1.11.0](#to-1110)
@@ -43,6 +44,28 @@
 
 ## Unreleased
 
+## To 1.12.1
+
+From **1.12.0**:
+
+```bash
+composer update nowo-tech/verifactu-bundle
+```
+
+No configuration or schema change. Behaviour changes to know about:
+
+- With `validation.strict: true`, an S1 line (or a line without CalificacionOperacion, not exempt) whose
+  TipoImpositivo is empty is now refused (`validation.tax_breakdown.amount.unverifiable`); 1.12.0 skipped it. Without
+  `strict`, and for R*/I, R2 and R3 records (§15.7), it is only logged as a warning (the XSD check still refuses it).
+- Amounts and rates with surrounding white space or NUL are no longer trimmed by the amount check: with `strict`
+  they are refused as unverifiable (without `strict` the XSD check still refuses them).
+- The amount-check warnings start with the literal text `Verifactu: Cuota check:`; search your logs for it. The 1.12.0
+  wording (`Verifactu: {field} of invoice ...`, which only contained "Cuota" after placeholder interpolation) is gone.
+- A padded or lower-case TipoFactura / TipoRectificativa is now written and hashed normalised (trimmed, upper-case),
+  as the validator reads it. Such codes (refused by the XSD check in 1.12.0) are now accepted and sent normalised, and
+  the record store keeps the normalised TipoFactura. `verify-chain` still accepts records chained by 1.12.0 with the
+  trimmed-only form.
+
 ## To 1.12.0
 
 From **1.11.x**:
@@ -79,7 +102,8 @@ composer update nowo-tech/verifactu-bundle
   ```
 
 - **Without `strict`** nothing changes for acceptance: a difference is only logged as a warning (service `logger`).
-  Check your logs for "Verifactu: Cuota" warnings before turning `strict` on.
+  Check your logs for warnings starting with "Verifactu: Cuota check:" before turning `strict` on (1.12.1 made that
+  prefix literal; 1.12.0 only had it after placeholder interpolation).
 - New translation keys `validation.tax_breakdown.tax_amount.mismatch`,
   `validation.tax_breakdown.surcharge_amount.mismatch`, `validation.tax_breakdown.amount.sign_mismatch` and
   `validation.tax_breakdown.amount.unverifiable` (7 locales); override them in your translations if needed.

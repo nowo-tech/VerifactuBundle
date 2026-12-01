@@ -6,6 +6,7 @@ namespace Nowo\VerifactuBundle\Generator;
 
 use Nowo\VerifactuBundle\Model\Amount;
 use Nowo\VerifactuBundle\Model\BillingRecord;
+use Nowo\VerifactuBundle\Model\CodeNormalizer;
 use Nowo\VerifactuBundle\Model\HashChainState;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\RectificationAmount;
@@ -92,7 +93,7 @@ final class BillingRecordXmlGenerator
         $xml .= '  <NombreRazonEmisor>' . $this->escape($issuerName) . '</NombreRazonEmisor>' . "\n";
         $xml .= $this->renderFlag('Subsanacion', $record->correction);
         $xml .= $this->renderFlag('RechazoPrevio', $record->previousRejection);
-        $xml .= '  <TipoFactura>' . $this->escape($record->invoiceType) . '</TipoFactura>' . "\n";
+        $xml .= '  <TipoFactura>' . $this->escape(CodeNormalizer::invoiceType($record->invoiceType)) . '</TipoFactura>' . "\n";
         $xml .= $this->renderRectification($record);
         if ($record->operationDate !== null && trim($record->operationDate) !== '') {
             $xml .= '  <FechaOperacion>' . $this->escape($record->operationDate) . '</FechaOperacion>' . "\n";
@@ -215,9 +216,10 @@ final class BillingRecordXmlGenerator
      */
     private function renderRectification(BillingRecord $record): string
     {
-        $xml = '';
-        if ($record->rectificationType !== null && trim($record->rectificationType) !== '') {
-            $xml .= '  <TipoRectificativa>' . $this->escape($record->rectificationType) . '</TipoRectificativa>' . "\n";
+        $xml               = '';
+        $rectificationType = CodeNormalizer::rectificationType($record->rectificationType);
+        if ($rectificationType !== '') {
+            $xml .= '  <TipoRectificativa>' . $this->escape($rectificationType) . '</TipoRectificativa>' . "\n";
         }
         $xml .= $this->renderInvoiceReferences('FacturasRectificadas', 'IDFacturaRectificada', $record->rectifiedInvoices);
         $xml .= $this->renderInvoiceReferences('FacturasSustituidas', 'IDFacturaSustituida', $record->substitutedInvoices);
