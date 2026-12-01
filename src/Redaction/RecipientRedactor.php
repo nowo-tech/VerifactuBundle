@@ -29,12 +29,14 @@ use function mb_convert_encoding;
 use function mb_str_split;
 use function mb_strlen;
 use function mb_strtolower;
+use function preg_match;
 use function preg_match_all;
 use function preg_quote;
 use function preg_replace;
-use function preg_replace_callback;
 use function str_contains;
+use function str_ends_with;
 use function strlen;
+use function substr;
 use function trim;
 use function uksort;
 
@@ -42,6 +44,8 @@ use const ENT_HTML5;
 use const ENT_QUOTES;
 use const ENT_SUBSTITUTE;
 use const ENT_XML1;
+use const PREG_OFFSET_CAPTURE;
+use const PREG_SET_ORDER;
 
 /**
  * Removes the recipients' personal data (name, NIF, foreign id) of the given records from text before it reaches a
@@ -60,7 +64,8 @@ use const ENT_XML1;
  * Free text (errors, failures, descriptions) is matched after its character references are decoded. A raw AEAT body
  * is changed only inside its DescripcionErrorRegistro and faultstring elements (ZFS-I3), so statuses, codes, CSV and the
  * issuer's own data stay byte for byte (the texts of those two elements are rewritten, decoded and re-escaped); an
- * element left open by a truncated body is redacted to the end of the body. Values that fold to fewer than MIN_LENGTH
+ * element left open by a truncated body, or interrupted by malformed nesting, is redacted to the end of the body, and an
+ * element of any size is redacted in place (ZFS-v3-L1). Values that fold to fewer than MIN_LENGTH
  * characters (soft hyphens, combining marks) are ignored. Stateless.
  *
  * @author Nowo.tech
@@ -257,30 +262,84 @@ final class RecipientRedactor
         if ($patterns === [] || $body === '') {
             return $body;
         }
-        // One forward scan: an element's text runs to its closing tag, to the next tag of these elements, or (a body cut
-        // inside the element) to the end of the body, so an unterminated tail is redacted too (ZFS-v2-L2) and unclosed
-        // tags never make the scan quadratic (ZFS-v2-L3). A self-closing element has no text and swallows nothing
-        // (ZFS-v-I4).
-        $element = '/(<(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?:\s[^>]*)?(?<!\/)>)((?:(?!<\/?(?:[\w.-]+:)?(?:' . self::RAW_ELEMENTS . ')\b).)*)(<\/(?:[\w.-]+:)?\2>)?/s';
-        if (@preg_match_all($element, $body, $matches) === false) {
+        $elements = $this->rawElements($body);
+        if ($elements === null) {
             // Fails closed; the pattern is fixed and small, so only a PCRE resource failure could get here.
             return self::REDACTED; // @codeCoverageIgnore
         }
-        $texts    = array_map(static fn (string $inner): string => html_entity_decode($inner, ENT_QUOTES | ENT_XML1, 'UTF-8'), $matches[3]);
+        $texts    = array_map(static fn (array $element): string => html_entity_decode($element[2], ENT_QUOTES | ENT_XML1, 'UTF-8'), $elements);
         $redacted = $this->replaceMany($texts, $patterns);
-        $index    = 0;
-        $result   = @preg_replace_callback(
-            $element,
-            static function (array $match) use ($texts, $redacted, &$index): string {
-                $i = $index++;
+        $result   = '';
+        $offset   = 0;
+        foreach ($elements as $i => [$start, $open, $inner, $close]) {
+            $result .= substr($body, $offset, $start - $offset) . $open . ($redacted[$i] === $texts[$i] ? $inner : htmlspecialchars($redacted[$i], ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . $close;
+            $offset = $start + strlen($open) + strlen($inner) + strlen($close);
+        }
 
-                return $match[1] . ($redacted[$i] === $texts[$i] ? $match[3] : htmlspecialchars($redacted[$i], ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8')) . ($match[4] ?? '');
-            },
-            $body,
-        );
+        return $result . substr($body, $offset);
+    }
 
-        // Same fixed pattern as above: fails closed.
-        return is_string($result) ? $result : self::REDACTED; // @codeCoverageIgnore
+    /**
+     * The DescripcionErrorRegistro and faultstring elements of a raw body, in order, as [offset, opening tag, text,
+     * closing tag ('' when unclosed)].
+     *
+     * One forward pass over the tags of these elements (found by one simple pattern, so no text, however long, is ever
+     * matched byte by byte by PCRE: an element of any size fits the PCRE stack, with or without JIT, ZFS-v3-L1): an
+     * element's text runs to its closing tag, to the next opening tag of its own kind, or (a body cut inside the
+     * element) to the end of the body, so an unterminated tail is redacted too (ZFS-v2-L2) and unclosed tags never make
+     * the scan quadratic (ZFS-v2-L3). An element interrupted by any other tag of these elements (nested, mismatched or
+     * self-closing: malformed XML) also runs to the end of the body (ZFS-v3-I1), and so does an opening tag that cannot be
+     * read. A self-closing element has no text and swallows nothing (ZFS-v-I4).
+     *
+     * @return list<array{int, string, string, string}>|null null when the pattern cannot run
+     */
+    private function rawElements(string $body): ?array
+    {
+        if (@preg_match_all('/<(\/?)(?:[\w.-]+:)?(' . self::RAW_ELEMENTS . ')(?![\w.:-])/', $body, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false) {
+            return null; // @codeCoverageIgnore
+        }
+        $elements = [];
+        $count    = count($tags);
+        for ($t = 0; $t < $count; ++$t) {
+            [[, $start], [$slash], [$name]] = $tags[$t];
+            if ($slash === '/') {
+                // A closing tag outside an element: no text.
+                continue;
+            }
+            if (preg_match('/\G<(?:[\w.-]+:)?' . $name . '(?:\s[^<>]*)?\/?>/', $body, $open, 0, $start) !== 1) {
+                $elements[] = [$start, '', substr($body, $start), ''];
+
+                break;
+            }
+            if (str_ends_with($open[0], '/>')) {
+                continue;
+            }
+            $inner = $start + strlen($open[0]);
+            $next  = $tags[$t + 1] ?? null;
+            if ($next === null) {
+                $elements[] = [$start, $open[0], substr($body, $inner), ''];
+
+                break;
+            }
+            [[, $stop], [$nextSlash], [$nextName]] = $next;
+            $text                                  = substr($body, $inner, $stop - $inner);
+            if ($nextName === $name && $nextSlash === '/' && preg_match('/\G<\/(?:[\w.-]+:)?' . $name . '>/', $body, $close, 0, $stop) === 1) {
+                $elements[] = [$start, $open[0], $text, $close[0]];
+                ++$t;
+
+                continue;
+            }
+            if ($nextName === $name && $nextSlash === '' && preg_match('/\G<(?:[\w.-]+:)?' . $name . '(?:\s[^<>]*)?(?<!\/)>/', $body, $reopen, 0, $stop) === 1) {
+                $elements[] = [$start, $open[0], $text, ''];
+
+                continue;
+            }
+            $elements[] = [$start, $open[0], substr($body, $inner), ''];
+
+            break;
+        }
+
+        return $elements;
     }
 
     /**
