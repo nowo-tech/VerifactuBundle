@@ -4,17 +4,23 @@ declare(strict_types=1);
 
 namespace Nowo\VerifactuBundle\Validator;
 
+use InvalidArgumentException;
 use Nowo\VerifactuBundle\Model\BillingRecord;
 use Nowo\VerifactuBundle\Model\Recipient;
 use Nowo\VerifactuBundle\Model\RecordType;
 use Nowo\VerifactuBundle\Model\RectificationAmount;
 use Nowo\VerifactuBundle\Model\TaxBreakdown;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+use function abs;
 use function in_array;
 use function is_numeric;
+use function max;
+use function min;
 use function number_format;
+use function sprintf;
 
 /**
  * Validates AEAT business rules for billing records before hash/XML generation.
@@ -24,6 +30,13 @@ use function number_format;
  * SuministroInformacion.xsd enumerations. They only apply to fields the record sets, so a 1.5 record validates as
  * before. With `$strict` (nowo_verifactu.validation.strict) the validator also rejects what the AEAT rejects because a
  * field earlier versions could not send is missing: recipients on F1, F3, R1 – R4 and TipoRectificativa on R1 – R5.
+ *
+ * Amounts (1.12): on subject, non-exempt lines (S1 or no CalificacionOperacion, no OperacionExenta), CuotaRepercutida
+ * must be round_half_up(BaseImponibleOimporteNoSujeto × TipoImpositivo / 100, 2) and CuotaRecargoEquivalencia
+ * round_half_up(BaseImponibleOimporteNoSujeto × TipoRecargoEquivalencia / 100, 2), within the tolerance (default
+ * 0.01 € per invoice line of the breakdown's rate, at least 0.01 €), capped by the AEAT margin of ±10.00 € ("Validaciones
+ * y errores" v1.2.2, 08/04/2026, §15.7, error 1142). With `$strict` a difference refuses the record; without it, it is
+ * only logged as a warning. Integer cents or bcmath (TaxAmountCalculator), never float.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech
@@ -56,23 +69,43 @@ final class AeatBusinessRulesValidator
         '0.00'  => ['0.00'],
     ];
 
+    /** AEAT margin for CuotaRepercutida against base × TipoImpositivo: ±10.00 € (Validaciones v1.2.2 §15.7, error 1142). */
+    public const AEAT_AMOUNT_MARGIN = '10.00';
+
     private const RECTIFYING_TYPES   = ['R1', 'R2', 'R3', 'R4', 'R5'];
     private const WITHOUT_RECIPIENTS = ['F2', 'R5'];
     private const QUALIFICATIONS     = ['S1', 'S2', 'N1', 'N2'];
     private const EXEMPTIONS         = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8'];
     private const FOREIGN_ID_TYPES   = ['02', '03', '04', '05', '06', '07'];
 
+    private readonly TaxAmountCalculator $calculator;
+    private readonly ?int $toleranceCents;
+    private readonly int $toleranceCapCents;
+
     /**
-     * Receives the Spanish tax id validator, the translator and the strict flag.
+     * Receives the Spanish tax id validator, the translator, the strict flag and the amount tolerance.
      *
-     * @param bool $strict also require the recipients (F1, F3, R1 – R4) and TipoRectificativa (R1 – R5) the AEAT requires
+     * @param bool $strict also require the recipients (F1, F3, R1 – R4) and TipoRectificativa (R1 – R5)
+     *                     the AEAT requires, and refuse tax amounts that do not match base × rate
+     * @param string|null $amountTolerance fixed tolerance per breakdown line, e.g. '0.05' (null = 0.01 € per invoice
+     *                                     line of the breakdown's rate, at least 0.01 €)
+     * @param string $amountToleranceCap the largest tolerance allowed (default: the AEAT margin, 10.00 €)
+     *
+     * @throws InvalidArgumentException when a tolerance is not a non-negative amount with up to 2 decimals
      */
     public function __construct(
         private readonly SpanishTaxIdValidator $taxIdValidator,
         private readonly TranslatorInterface $translator,
         private readonly bool $strict = false,
         private readonly ?string $defaultRegimeKey = null,
+        ?string $amountTolerance = null,
+        string $amountToleranceCap = self::AEAT_AMOUNT_MARGIN,
+        private readonly ?LoggerInterface $logger = null,
+        ?TaxAmountCalculator $calculator = null,
     ) {
+        $this->calculator        = $calculator ?? new TaxAmountCalculator();
+        $this->toleranceCents    = $amountTolerance === null ? null : $this->toleranceToCents($amountTolerance, 'amount_tolerance');
+        $this->toleranceCapCents = $this->toleranceToCents($amountToleranceCap, 'amount_tolerance_cap');
     }
 
     /**
@@ -253,7 +286,7 @@ final class AeatBusinessRulesValidator
         }
 
         foreach ($record->taxBreakdown as $breakdown) {
-            $keys = [...$keys, ...$this->breakdownErrors($breakdown, $type)];
+            $keys = [...$keys, ...$this->breakdownErrors($breakdown, $type), ...$this->amountErrors($breakdown, $record)];
         }
 
         return array_values(array_unique($keys));
@@ -351,6 +384,90 @@ final class AeatBusinessRulesValidator
         }
 
         return [];
+    }
+
+    /**
+     * 1.12: on S1 lines (no OperacionExenta), CuotaRepercutida and CuotaRecargoEquivalencia against base × rate, within
+     * the tolerance; strict refuses, otherwise a warning is logged. Values that are not AEAT amounts or percentages are
+     * left to the format rules. S2, N1, N2 and exempt lines are not checked.
+     *
+     * @return list<string> translation keys
+     */
+    private function amountErrors(TaxBreakdown $breakdown, BillingRecord $record): array
+    {
+        $qualification = strtoupper(trim($breakdown->qualification ?? ''));
+        if (trim($breakdown->exemption ?? '') !== '' || !in_array($qualification, ['', 'S1'], true)) {
+            return [];
+        }
+
+        $tolerance = $this->toleranceFor($breakdown, $record);
+        $keys      = [];
+        if ($this->differs('CuotaRepercutida', $breakdown->taxBase, $breakdown->taxRate, $breakdown->taxAmount, $tolerance, $record)) {
+            $keys[] = 'validation.tax_breakdown.tax_amount.mismatch';
+        }
+        if ($breakdown->surchargeRate !== null && $breakdown->surchargeAmount !== null
+            && $this->differs('CuotaRecargoEquivalencia', $breakdown->taxBase, $breakdown->surchargeRate, $breakdown->surchargeAmount, $tolerance, $record)
+        ) {
+            $keys[] = 'validation.tax_breakdown.surcharge_amount.mismatch';
+        }
+
+        return $this->strict ? $keys : [];
+    }
+
+    /**
+     * The tolerance of one breakdown line in cents: the configured one, or 1 cent per invoice line of the same rate (at
+     * least 1 when the record has no such lines), never above the cap.
+     */
+    private function toleranceFor(TaxBreakdown $breakdown, BillingRecord $record): int
+    {
+        if ($this->toleranceCents !== null) {
+            return min($this->toleranceCents, $this->toleranceCapCents);
+        }
+
+        $rate  = $this->calculator->rateHundredths($breakdown->taxRate);
+        $lines = 0;
+        foreach ($record->lines as $line) {
+            if ($rate !== null && $this->calculator->rateHundredths($line->taxRate) === $rate) {
+                ++$lines;
+            }
+        }
+
+        return min(max(1, $lines), $this->toleranceCapCents);
+    }
+
+    /**
+     * Whether a declared amount differs from round_half_up(base × rate / 100, 2) by more than the tolerance; outside
+     * strict mode the difference is logged as a warning.
+     */
+    private function differs(string $field, string $base, string $rate, string $amount, int $tolerance, BillingRecord $record): bool
+    {
+        $expected = $this->calculator->expectedCents($base, $rate);
+        $declared = $this->calculator->cents($amount);
+        if ($expected === null || $declared === null || abs($declared - $expected) <= $tolerance) {
+            return false;
+        }
+
+        if (!$this->strict) {
+            $this->logger?->warning('Verifactu: {field} of invoice {invoice} is {declared}, base × rate gives {expected} (tolerance {tolerance}); strict validation would refuse it.', [
+                'field'     => $field,
+                'invoice'   => $record->invoiceSeriesNumber,
+                'declared'  => TaxAmountCalculator::format($declared),
+                'expected'  => TaxAmountCalculator::format($expected),
+                'tolerance' => TaxAmountCalculator::format($tolerance),
+            ]);
+        }
+
+        return true;
+    }
+
+    private function toleranceToCents(string $value, string $option): int
+    {
+        $cents = $this->calculator->cents($value);
+        if ($cents === null || $cents < 0) {
+            throw new InvalidArgumentException(sprintf('nowo_verifactu.validation.%s must be a non-negative amount with up to 2 decimals, "%s" given.', $option, $value));
+        }
+
+        return $cents;
     }
 
     /**

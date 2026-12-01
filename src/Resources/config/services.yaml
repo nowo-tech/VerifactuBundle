@@ -73,6 +73,9 @@ services:
         arguments:
             $strict: '%nowo_verifactu.validation.strict%'
             $defaultRegimeKey: '%nowo_verifactu.xml.default_regime_key%'
+            $amountTolerance: '%nowo_verifactu.validation.amount_tolerance%'
+            $amountToleranceCap: '%nowo_verifactu.validation.amount_tolerance_cap%'
+            $logger: '@?logger'
 
     Nowo\VerifactuBundle\Generator\BillingRecordXmlGenerator:
         arguments:

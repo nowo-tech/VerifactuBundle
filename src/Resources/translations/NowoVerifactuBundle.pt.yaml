@@ -56,3 +56,7 @@ validation:
     surcharge:
       invalid: 'O recargo de equivalencia precisa da taxa (até 3 dígitos e 2 decimais) e do montante, e só é admitido em linhas de IVA sujeitas e não isentas (S1, imposto 01).'
       rate_mismatch: 'A taxa do recargo de equivalencia não corresponde à taxa de IVA da linha (21 % → 5,2 ou 1,75; 10 % → 1,4; 4 % → 0,5).'
+    tax_amount:
+      mismatch: 'O imposto (CuotaRepercutida) não corresponde à base × a taxa, arredondado ao cêntimo, dentro da tolerância configurada.'
+    surcharge_amount:
+      mismatch: 'O montante do recargo de equivalencia não corresponde à base × a taxa do recargo, arredondado ao cêntimo, dentro da tolerância configurada.'

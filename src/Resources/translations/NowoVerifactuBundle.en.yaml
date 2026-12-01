@@ -56,3 +56,7 @@ validation:
     surcharge:
       invalid: 'Recargo de equivalencia needs both the rate (up to 3 digits and 2 decimals) and the amount, and is only allowed on subject, non-exempt VAT lines (S1, tax 01).'
       rate_mismatch: 'The recargo de equivalencia rate does not match the VAT rate of the line (21 % → 5.2 or 1.75, 10 % → 1.4, 4 % → 0.5).'
+    tax_amount:
+      mismatch: 'The tax amount (CuotaRepercutida) does not match the base × the tax rate, rounded to cents, within the configured tolerance.'
+    surcharge_amount:
+      mismatch: 'The recargo de equivalencia amount does not match the base × the recargo rate, rounded to cents, within the configured tolerance.'

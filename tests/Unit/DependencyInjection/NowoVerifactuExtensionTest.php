@@ -675,6 +675,8 @@ final class NowoVerifactuExtensionTest extends TestCase
         $defaults = new ContainerBuilder();
         (new NowoVerifactuExtension())->load([[]], $defaults);
         self::assertFalse($defaults->getParameter('nowo_verifactu.validation.strict'));
+        self::assertNull($defaults->getParameter('nowo_verifactu.validation.amount_tolerance'));
+        self::assertSame('10.00', $defaults->getParameter('nowo_verifactu.validation.amount_tolerance_cap'));
         self::assertNull($defaults->getParameter('nowo_verifactu.xml.default_regime_key'));
         self::assertSame(ConfigAeatEnvironmentProvider::class, (string) $defaults->getAlias(AeatEnvironmentProviderInterface::class));
         self::assertSame(ConfigCertificateProvider::class, (string) $defaults->getAlias(CertificateProviderInterface::class));
@@ -683,12 +685,14 @@ final class NowoVerifactuExtensionTest extends TestCase
         $custom = new ContainerBuilder();
         (new NowoVerifactuExtension())->load([[
             'mode'       => 'no_verifactu',
-            'validation' => ['strict' => true],
+            'validation' => ['strict' => true, 'amount_tolerance' => '0.05', 'amount_tolerance_cap' => '1.00'],
             'xml'        => ['default_regime_key' => '01'],
             'providers'  => ['aeat_environment' => 'app.environment', 'certificate' => 'app.certificates'],
             'hash_chain' => ['storage' => 'doctrine'],
         ]], $custom);
         self::assertTrue($custom->getParameter('nowo_verifactu.validation.strict'));
+        self::assertSame('0.05', $custom->getParameter('nowo_verifactu.validation.amount_tolerance'));
+        self::assertSame('1.00', $custom->getParameter('nowo_verifactu.validation.amount_tolerance_cap'));
         self::assertSame('01', $custom->getParameter('nowo_verifactu.xml.default_regime_key'));
         self::assertSame('app.environment', (string) $custom->getAlias(AeatEnvironmentProviderInterface::class));
         self::assertSame('app.certificates', (string) $custom->getAlias(CertificateProviderInterface::class));

@@ -104,6 +104,8 @@ final class NowoVerifactuExtension extends Extension implements PrependExtension
         $container->setParameter('nowo_verifactu.doctrine.mapping', $config['doctrine']['mapping']);
         $container->setParameter('nowo_verifactu.doctrine.register_mapping', $config['doctrine']['register_mapping']);
         $container->setParameter('nowo_verifactu.validation.strict', $config['validation']['strict']);
+        $container->setParameter('nowo_verifactu.validation.amount_tolerance', $config['validation']['amount_tolerance']);
+        $container->setParameter('nowo_verifactu.validation.amount_tolerance_cap', $config['validation']['amount_tolerance_cap']);
         // A host issuer provider is the authority on the issuer NIF: records for another NIF are refused (opt-out:
         // providers.issuer_enforced false, for multi-NIF hosts whose provider returns a single issuer).
         $container->setParameter('nowo_verifactu.providers.issuer_enforced', $config['providers']['issuer'] !== null && $config['providers']['issuer_enforced']);

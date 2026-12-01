@@ -161,6 +161,8 @@ use Symfony\Component\Config\Loader\ParamConfigurator as Param;
  *     },
  *     validation?: array{
  *         strict?: bool|Param, // Also reject records the AEAT rejects for a field 1.5 could not send: recipients on F1, F3, R1 – R4 and TipoRectificativa on R1 – R5 (validations v1.2.2, §3.1.3 items 3 and 13). Recommended; false keeps 1.5 behaviour. // Default: false
+ *         amount_tolerance?: scalar|Param|null, // 1.12: tolerance per DetalleDesglose line when checking CuotaRepercutida and CuotaRecargoEquivalencia against base × rate (strict refuses, otherwise a warning is logged), e.g. "0.05". Null = 0.01 per invoice line of the breakdown's rate, at least 0.01. // Default: null
+ *         amount_tolerance_cap?: scalar|Param|null, // 1.12: the largest amount tolerance. Default: the AEAT margin of ±10.00 € (Validaciones y errores v1.2.2, §15.7, error 1142). // Default: "10.00"
  *     },
  *     xml?: array{
  *         default_regime_key?: null|"01"|"02"|"03"|"04"|"05"|"06"|"07"|"08"|"09"|"10"|"11"|"14"|"15"|"17"|"18"|"19"|"20"|"21"|Param, // ClaveRegimen written on tax lines that bring none (e.g. "01", general regime). Null omits it (1.5 output); the AEAT rejects IVA records without it from 2027-01-01 (validations v1.2.2, §15.6). // Default: null

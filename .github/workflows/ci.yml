@@ -124,7 +124,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: json
+          extensions: json, bcmath
           coverage: pcov
           tools: composer:v2
         if: env.HEAVY == 'true'
@@ -431,7 +431,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: json
+          extensions: json, bcmath
           coverage: pcov
           tools: composer:v2
 

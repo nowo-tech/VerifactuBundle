@@ -56,3 +56,7 @@ validation:
     surcharge:
       invalid: 'De recargo de equivalencia heeft zowel het tarief (tot 3 cijfers en 2 decimalen) als het bedrag nodig en is alleen toegestaan op belaste, niet-vrijgestelde btw-regels (S1, belasting 01).'
       rate_mismatch: 'Het tarief van de recargo de equivalencia past niet bij het btw-tarief van de regel (21 % → 5,2 of 1,75; 10 % → 1,4; 4 % → 0,5).'
+    tax_amount:
+      mismatch: 'Het belastingbedrag (CuotaRepercutida) komt niet overeen met de grondslag × het tarief, afgerond op centen, binnen de ingestelde tolerantie.'
+    surcharge_amount:
+      mismatch: 'Het bedrag van de recargo de equivalencia komt niet overeen met de grondslag × het recargo-tarief, afgerond op centen, binnen de ingestelde tolerantie.'
