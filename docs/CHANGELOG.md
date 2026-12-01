@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.12.1] - 2026-12-01](#1121---2026-12-01)
 - [[1.12.0] - 2026-12-01](#1120---2026-12-01)
 - [[1.11.1] - 2026-12-01](#1111---2026-12-01)
 - [[1.11.0] - 2026-11-30](#1110---2026-11-30)
@@ -39,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [[1.0.0] - 2026-07-18](#100---2026-07-18)
 
 ## [Unreleased]
+
+## [1.12.1] - 2026-12-01
 
 Target 1.12.1 (patch). With `validation.strict: true`, an S1 line with an empty TipoImpositivo is now refused; see
 [UPGRADING](UPGRADING.md#to-1121).
@@ -884,7 +887,8 @@ No public API or config schema breaks. If you host under FrankenPHP and raise `a
 
 For first-time install steps, see [UPGRADING.md](UPGRADING.md) and [INSTALLATION.md](INSTALLATION.md).
 
-[Unreleased]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.10.2...v1.11.0
