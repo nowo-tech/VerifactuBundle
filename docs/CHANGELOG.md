@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency updates (2026-12) and the code/test fixes the new tool versions require; no runtime change.
+
 ## [1.12.1] - 2026-12-01
 
 Target 1.12.1 (patch). With `validation.strict: true`, an S1 line with an empty TipoImpositivo is now refused; see

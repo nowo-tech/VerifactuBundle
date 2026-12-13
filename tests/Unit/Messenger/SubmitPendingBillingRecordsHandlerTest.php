@@ -166,17 +166,17 @@ final class SubmitPendingBillingRecordsHandlerTest extends TestCase
         self::assertSame(3600000, $this->dispatched[0]->last(DelayStamp::class)?->getDelay(), 'Once, at the end of the pause');
 
         // Delivered early (another message): still paused, rescheduled at the end of the same pause.
-        $this->clock?->sleep(600);
+        $this->clock->sleep(600);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler($this->message(0))->state);
         self::assertSame([3600000, 3000000], array_map(static fn (Envelope $e): ?int => $e->last(DelayStamp::class)?->getDelay(), $this->dispatched));
 
         // At the end of the pause, still refused: paused again, one more message.
-        $this->clock?->sleep(3000);
+        $this->clock->sleep(3000);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler($this->message(1))->state);
         self::assertCount(3, $this->dispatched);
 
         // Fixed: sent, and the message stops.
-        $this->clock?->sleep(3600);
+        $this->clock->sleep(3600);
         self::assertSame(BatchSubmissionResult::STATE_SENT, $handler($this->message(2))->state);
         self::assertCount(3, $this->dispatched);
         self::assertSame(['accepted', 'accepted'], array_map(static fn ($s): string => $s->submissionStatus, iterator_to_array($store->findByIssuer('89890001K'))));
@@ -194,7 +194,7 @@ final class SubmitPendingBillingRecordsHandlerTest extends TestCase
 
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler(new SubmitPendingBillingRecords('89890001K'))->state);
         for ($invoice = 1; $invoice <= 50; ++$invoice) {
-            $this->clock?->sleep(60);
+            $this->clock->sleep(60);
             self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler(new SubmitPendingBillingRecords('89890001K'))->state);
         }
 
@@ -202,7 +202,7 @@ final class SubmitPendingBillingRecordsHandlerTest extends TestCase
         self::assertNotNull($this->message(0)->wakeUpToken);
 
         // The woken message, still refused: paused again, and it is again the only message alive.
-        $this->clock?->sleep(600);
+        $this->clock->sleep(600);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler($this->message(0))->state);
         self::assertCount(2, $this->dispatched);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler(new SubmitPendingBillingRecords('89890001K'))->state);
@@ -220,7 +220,7 @@ final class SubmitPendingBillingRecordsHandlerTest extends TestCase
         $this->chain($store, 1);
 
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler(new SubmitPendingBillingRecords('89890001K'))->state);
-        $this->clock?->sleep(3600);
+        $this->clock->sleep(3600);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler(new SubmitPendingBillingRecords('89890001K'))->state, 'A fresh message probes first');
         self::assertCount(2, $this->dispatched);
         self::assertSame(BatchSubmissionResult::STATE_PAUSED, $handler($this->message(0))->state, 'The old wake-up message');
