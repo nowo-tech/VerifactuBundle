@@ -150,7 +150,7 @@ final class SubmitPendingCommandTest extends TestCase
         $i = 0;
         do {
             $tester->execute(['--issuer' => '89890001K']);
-            $this->clock?->sleep(61);
+            $this->clock->sleep(61);
         } while (++$i < 20 && !str_contains($tester->getDisplay(), 'paused until'));
         self::assertStringContainsString('89890001K: record(s) 1 held (AEAT SOAP fault: Codigo[4199].Error de prueba.), waiting for another record to test the AEAT with', $tester->getDisplay());
         self::assertSame(Command::SUCCESS, $tester->execute(['--issuer' => '89890001K', '--list' => true]));

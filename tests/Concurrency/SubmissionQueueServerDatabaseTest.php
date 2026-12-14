@@ -46,9 +46,10 @@ final class SubmissionQueueServerDatabaseTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->kernel instanceof ConcurrencyKernel) {
+        $kernel = $this->kernel;
+        if ($kernel instanceof ConcurrencyKernel) {
             $this->ljEntityManager()->getConnection()->close();
-            $this->kernel->shutdown();
+            $kernel->shutdown();
         }
         $this->kernel = null;
     }
