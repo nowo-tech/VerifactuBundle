@@ -17,8 +17,8 @@ final class ValueObjectModelsTest extends TestCase
 {
     public function testRecordTypeEnumValues(): void
     {
-        self::assertSame('Alta', RecordType::Alta->value);
-        self::assertSame('Anulacion', RecordType::Anulacion->value);
+        self::assertSame(RecordType::Alta, RecordType::from('Alta'));
+        self::assertSame(RecordType::Anulacion, RecordType::from('Anulacion'));
         self::assertSame(RecordType::Alta, RecordType::tryFrom('Alta'));
         self::assertNull(RecordType::tryFrom('Unknown'));
     }
