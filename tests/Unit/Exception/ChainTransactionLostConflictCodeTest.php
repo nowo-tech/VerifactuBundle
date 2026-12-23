@@ -34,7 +34,7 @@ final class ChainTransactionLostConflictCodeTest extends TestCase
 
         self::assertTrue((new TransientFailureClassifier())->isTransient($failure));
         self::assertSame(ConflictCode::RetrySafe, ConflictCode::forFailure($failure));
-        self::assertSame(ConflictCode::RETRY_SAFE, ConflictCode::forFailure($failure)->value);
+        self::assertSame(ConflictCode::RetrySafe, ConflictCode::from(ConflictCode::RETRY_SAFE));
     }
 
     public function testLockWaitTimeoutInsideTheChainLockIsARetrySafeConflict(): void
@@ -54,7 +54,7 @@ final class ChainTransactionLostConflictCodeTest extends TestCase
         self::assertSame(ConflictCode::RetrySafe, ConflictCode::forFailure($failure, $mark));
         $ledger->record();
         self::assertSame(ConflictCode::Committed, ConflictCode::forFailure($failure, $mark));
-        self::assertSame(ConflictCode::COMMITTED, ConflictCode::forFailure($failure, $mark)->value);
+        self::assertSame(ConflictCode::from(ConflictCode::COMMITTED), ConflictCode::forFailure($failure, $mark));
     }
 
     public function testUniqueViolationAndConnectionLossAreNotConflicts(): void
