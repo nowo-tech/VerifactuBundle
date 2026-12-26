@@ -48,16 +48,34 @@
 composer update nowo-tech/verifactu-bundle robrichards/xmlseclibs --with-dependencies
 ```
 
-No configuration or schema change. `robrichards/xmlseclibs` may now be 5.x (`^4.0 || ^5.0.3`), because 4.x is
+No configuration or schema change. `robrichards/xmlseclibs` may now be 5.x (`^4.0.2 || ^5.0.3`), because 4.x is
 affected by [GHSA-c6f7-963g-57x7](https://github.com/advisories/GHSA-c6f7-963g-57x7) and has no fixed release:
 
 - **PHP 8.3 or later:** Composer installs xmlseclibs 5.0.3 or later and `composer audit` is clean. If another package
   still requires xmlseclibs `^4.0` (for example `onelogin/php-saml` 4.x), Composer keeps 4.x and reports the advisory
   until that package allows 5.x.
 - **PHP 8.2:** xmlseclibs 5 requires PHP 8.3, so 4.x stays installed and the advisory stays reported. Recent Composer
-  versions also refuse to resolve the affected versions; to keep installing on PHP 8.2, add the advisory to
-  `config.audit.ignore` in your application's `composer.json`, or move to PHP 8.3. The bundle uses xmlseclibs only to
-  sign with your configured certificate; it does not verify signatures or read RSA keys from incoming XML.
+  versions (2.9+) also refuse to resolve the affected versions. Move to PHP 8.3, or accept the advisory in your
+  application's `composer.json` until you do. The bundle uses xmlseclibs only to sign with your configured
+  certificate; it does not verify signatures or read RSA keys from incoming XML. Check first that no other package
+  of your application verifies untrusted XML signatures with xmlseclibs (for example a SAML library):
+
+  ```json
+  {
+      "config": {
+          "audit": {
+              "ignore": {
+                  "GHSA-c6f7-963g-57x7": "PHP 8.2: robrichards/xmlseclibs 5.0.3 (first fixed) requires PHP 8.3; nowo-tech/verifactu-bundle only signs with our own key. Remove after moving to PHP 8.3."
+              }
+          }
+      }
+  }
+  ```
+
+- **Certificate size limit in 5.0.3:** xmlseclibs 5.0.3 rejects keys and certificates whose ASN.1 integers are
+  oversized (RSA parameters over 16384 bits, or more than 16384 bytes of integers and object identifiers in one key or
+  certificate). Real AEAT / FNMT certificates (2048- or 4096-bit RSA, under a few KB) are far below the limit and are
+  not affected.
 
 Signed records do not change: the signature value, digest, canonicalization and algorithms are identical with 4.x and
 5.x. Only `X509IssuerName` in `KeyInfo` can differ, for certificate issuers with multi-valued RDNs or DC/UID

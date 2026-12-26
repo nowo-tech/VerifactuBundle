@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\VerifactuBundle\Tests\Unit\Signer;
 
 use DOMDocument;
+use DOMElement;
 use DOMXPath;
 use Exception;
 use InvalidArgumentException;
@@ -175,12 +176,14 @@ final class XadesBillingRecordSignerTest extends TestCase
         self::assertNotNull($dsig->locateSignature($document));
         $dsig->canonicalizeSignedInfo();
 
-        try {
-            $valid = $dsig->validateReference();
-        } catch (Exception) {
-            $valid = false;
-        }
-        self::assertFalse($valid);
+        // The record content changed, so the SHA-256 digest of the reference no longer matches its DigestValue.
+        // Control: the same computation matches the DigestValue of the untouched signed record.
+        $untampered = $this->load($this->fixtureSigner()->sign(self::REFERENCE_RECORD_XML));
+        self::assertSame($this->attribute($this->dsigXPath($untampered), '//ds:Reference/ds:DigestValue'), $this->envelopedDigest($untampered));
+        self::assertNotSame($this->attribute($this->dsigXPath($document), '//ds:Reference/ds:DigestValue'), $this->envelopedDigest($document));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Reference validation failed');
+        $dsig->validateReference();
     }
 
     /**
@@ -250,6 +253,41 @@ final class XadesBillingRecordSignerTest extends TestCase
         self::assertNotFalse($nodes);
 
         return $nodes->item(0)?->nodeValue;
+    }
+
+    private function load(string $xml): DOMDocument
+    {
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($xml));
+
+        return $document;
+    }
+
+    private function dsigXPath(DOMDocument $document): DOMXPath
+    {
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('ds', XMLSecurityDSig::XMLDSIGNS);
+
+        return $xpath;
+    }
+
+    /**
+     * SHA-256 (base64) of the record without its Signature, exclusive C14N: what the reference DigestValue must be.
+     */
+    private function envelopedDigest(DOMDocument $document): string
+    {
+        $copy      = $this->load((string) $document->saveXML());
+        $signature = $this->dsigXPath($copy)->query('/*/ds:Signature');
+        self::assertNotFalse($signature);
+        $node = $signature->item(0);
+        self::assertInstanceOf(DOMElement::class, $node);
+        $node->parentNode?->removeChild($node);
+        $root = $copy->documentElement;
+        self::assertNotNull($root);
+        $canonical = $root->C14N(true, false);
+        self::assertNotFalse($canonical);
+
+        return base64_encode(hash('sha256', $canonical, true));
     }
 
     private function nodeCount(DOMXPath $xpath, string $expression): int

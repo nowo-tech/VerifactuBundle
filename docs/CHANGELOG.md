@@ -41,19 +41,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Security
 
-- Allow `robrichards/xmlseclibs` 5.x (`^4.0 || ^5.0.3`) because of a security advisory in 4.x
+- Allow `robrichards/xmlseclibs` 5.x (`^4.0.2 || ^5.0.3`) because of a security advisory in 4.x
   ([GHSA-c6f7-963g-57x7](https://github.com/advisories/GHSA-c6f7-963g-57x7), fixed only in 5.0.3; 4.x has no fixed
   release). xmlseclibs 5 requires PHP 8.3, so PHP 8.2 installs keep resolving 4.x. The signature is unchanged: the
   same record and key give byte-identical output with 4.0.2 and 5.0.3, except that 5.x writes `X509IssuerName` in full
   for issuers with multi-valued RDNs or DC/UID attributes (4.x left part of them out); that element is outside the
   signed content. See [UPGRADING](UPGRADING.md#unreleased).
+
+### Changed
+
 - Dependency updates (2026-12) and the code/test fixes the new tool versions require; no runtime change.
+- Docblocks and `docs/FUTURE.md` describe the record signature as plain enveloped XML-DSig (not full XAdES), as the
+  README and CONFIGURATION already did; no code change.
 
 ### Tests
 
-- XAdES signer: round trip with the PKCS#12 fixture checking exclusive C14N, RSA-SHA256, the SHA-256 whole-document
+- Record signer (`XadesBillingRecordSigner`, plain enveloped XML-DSig): round trip with the PKCS#12 fixture checking exclusive C14N, RSA-SHA256, the SHA-256 whole-document
   reference with the enveloped-signature transform and the embedded certificate; a tampered record fails reference
   validation; a reference signature pins the signed output byte for byte across xmlseclibs versions.
 
