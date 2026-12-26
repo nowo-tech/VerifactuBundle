@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 1.12.2](#to-1122)
 - [To 1.12.1](#to-1121)
 - [To 1.12.0](#to-1120)
 - [To 1.11.1](#to-1111)
@@ -43,6 +44,14 @@
 - [From 1.0.7 to 1.0.8](#from-107-to-108)
 
 ## Unreleased
+
+## To 1.12.2
+
+From **1.12.1**:
+
+```bash
+composer update nowo-tech/verifactu-bundle
+```
 
 ```bash
 composer update nowo-tech/verifactu-bundle robrichards/xmlseclibs --with-dependencies

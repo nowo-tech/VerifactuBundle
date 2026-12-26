@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[1.12.2] - 2026-12-26](#1122---2026-12-26)
 - [[1.12.1] - 2026-12-01](#1121---2026-12-01)
 - [[1.12.0] - 2026-12-01](#1120---2026-12-01)
 - [[1.11.1] - 2026-12-01](#1111---2026-12-01)
@@ -41,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-26
+
 ### Security
 
 - Allow `robrichards/xmlseclibs` 5.x (`^4.0.2 || ^5.0.3`) because of a security advisory in 4.x
@@ -48,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release). xmlseclibs 5 requires PHP 8.3, so PHP 8.2 installs keep resolving 4.x. The signature is unchanged: the
   same record and key give byte-identical output with 4.0.2 and 5.0.3, except that 5.x writes `X509IssuerName` in full
   for issuers with multi-valued RDNs or DC/UID attributes (4.x left part of them out); that element is outside the
-  signed content. See [UPGRADING](UPGRADING.md#unreleased).
+  signed content. See [UPGRADING](UPGRADING.md#to-1122).
 
 ### Changed
 
@@ -908,7 +911,8 @@ No public API or config schema breaks. If you host under FrankenPHP and raise `a
 
 For first-time install steps, see [UPGRADING.md](UPGRADING.md) and [INSTALLATION.md](INSTALLATION.md).
 
-[Unreleased]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.1...HEAD
+[Unreleased]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.2...HEAD
+[1.12.2]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/nowo-tech/VerifactuBundle/compare/v1.11.0...v1.11.1
