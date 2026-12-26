@@ -44,6 +44,25 @@
 
 ## Unreleased
 
+```bash
+composer update nowo-tech/verifactu-bundle robrichards/xmlseclibs --with-dependencies
+```
+
+No configuration or schema change. `robrichards/xmlseclibs` may now be 5.x (`^4.0 || ^5.0.3`), because 4.x is
+affected by [GHSA-c6f7-963g-57x7](https://github.com/advisories/GHSA-c6f7-963g-57x7) and has no fixed release:
+
+- **PHP 8.3 or later:** Composer installs xmlseclibs 5.0.3 or later and `composer audit` is clean. If another package
+  still requires xmlseclibs `^4.0` (for example `onelogin/php-saml` 4.x), Composer keeps 4.x and reports the advisory
+  until that package allows 5.x.
+- **PHP 8.2:** xmlseclibs 5 requires PHP 8.3, so 4.x stays installed and the advisory stays reported. Recent Composer
+  versions also refuse to resolve the affected versions; to keep installing on PHP 8.2, add the advisory to
+  `config.audit.ignore` in your application's `composer.json`, or move to PHP 8.3. The bundle uses xmlseclibs only to
+  sign with your configured certificate; it does not verify signatures or read RSA keys from incoming XML.
+
+Signed records do not change: the signature value, digest, canonicalization and algorithms are identical with 4.x and
+5.x. Only `X509IssuerName` in `KeyInfo` can differ, for certificate issuers with multi-valued RDNs or DC/UID
+attributes, where 5.x writes the full name that 4.x shortened; that element is not part of the signed content.
+
 ## To 1.12.1
 
 From **1.12.0**:
