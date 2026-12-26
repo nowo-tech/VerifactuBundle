@@ -16,7 +16,7 @@ Roadmap ideas for the Verifactu Bundle. Items marked ✅ are already in **1.0.0*
 2. ✅ Billing record XML + official XSD validation
 3. ✅ AEAT SOAP submission (sandbox / production) with mTLS
 4. ✅ Doctrine and in-memory hash-chain storage
-5. ✅ XAdES signing for No-Veri*Factu mode
+5. ✅ Enveloped XML-DSig signing for No-Veri*Factu mode (plain XML-DSig, not full XAdES yet)
 
 ## Priority: Medium
 

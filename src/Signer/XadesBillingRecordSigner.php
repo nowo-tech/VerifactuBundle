@@ -20,7 +20,8 @@ use SensitiveParameter;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 
 /**
- * XAdES enveloped signer for AEAT billing records (No-Veri*Factu).
+ * Enveloped XML-DSig signer for AEAT billing records (No-Veri*Factu). Despite the class name, the signature is plain
+ * XML-DSig (exclusive C14N, RSA-SHA256, SHA-256), not full XAdES.
  *
  * @author Nowo.tech
  * @copyright 2026 Nowo.tech

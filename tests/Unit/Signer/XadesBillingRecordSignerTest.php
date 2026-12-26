@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Nowo\VerifactuBundle\Tests\Unit\Signer;
 
 use DOMDocument;
+use DOMElement;
+use DOMXPath;
+use Exception;
 use InvalidArgumentException;
 use Nowo\VerifactuBundle\Certificate\Certificate;
 use Nowo\VerifactuBundle\Certificate\CertificateLoader;
@@ -28,6 +31,8 @@ use const OPENSSL_KEYTYPE_RSA;
  */
 final class XadesBillingRecordSignerTest extends TestCase
 {
+    private const REFERENCE_RECORD_XML = '<sum1:RegistroAlta xmlns:sum1="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroInformacion.xsd"><sum1:IDFactura><sum1:IDEmisorFactura>89890001K</sum1:IDEmisorFactura><sum1:NumSerieFactura>FAC-2026-001</sum1:NumSerieFactura></sum1:IDFactura><sum1:Huella>ABCDEF</sum1:Huella></sum1:RegistroAlta>';
+
     private string $certificatePath;
 
     protected function setUp(): void
@@ -124,6 +129,76 @@ final class XadesBillingRecordSignerTest extends TestCase
         self::assertSame(openssl_x509_fingerprint($x509, 'sha256'), openssl_x509_fingerprint($embedded, 'sha256'));
     }
 
+    public function testPkcs12SignatureRoundTripUsesTheExpectedAlgorithms(): void
+    {
+        $signedXml = $this->fixtureSigner()->sign(self::REFERENCE_RECORD_XML);
+
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($signedXml));
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('ds', XMLSecurityDSig::XMLDSIGNS);
+
+        // One enveloped signature on the record root: exclusive C14N, RSA-SHA256, one whole-document SHA-256 reference.
+        self::assertSame(1, $this->nodeCount($xpath, '/*/ds:Signature'));
+        self::assertSame(XMLSecurityDSig::EXC_C14N, $this->attribute($xpath, '//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm'));
+        self::assertSame(XMLSecurityKey::RSA_SHA256, $this->attribute($xpath, '//ds:SignedInfo/ds:SignatureMethod/@Algorithm'));
+        self::assertSame(1, $this->nodeCount($xpath, '//ds:SignedInfo/ds:Reference'));
+        self::assertSame('', $this->attribute($xpath, '//ds:SignedInfo/ds:Reference/@URI'));
+        self::assertSame(XMLSecurityDSig::SHA256, $this->attribute($xpath, '//ds:Reference/ds:DigestMethod/@Algorithm'));
+        self::assertSame(1, $this->nodeCount($xpath, '//ds:Reference/ds:Transforms/ds:Transform'));
+        self::assertSame('http://www.w3.org/2000/09/xmldsig#enveloped-signature', $this->attribute($xpath, '//ds:Reference/ds:Transforms/ds:Transform/@Algorithm'));
+        self::assertSame(1, $this->nodeCount($xpath, '//ds:KeyInfo/ds:X509Data/ds:X509IssuerSerial/ds:X509SerialNumber'));
+
+        $dsig      = new XMLSecurityDSig();
+        $signature = $dsig->locateSignature($document);
+        self::assertNotNull($signature);
+        $dsig->canonicalizeSignedInfo();
+        self::assertTrue($dsig->validateReference());
+        $key = $dsig->locateKey();
+        self::assertInstanceOf(XMLSecurityKey::class, $key);
+        XMLSecEnc::staticLocateKeyInfo($key, $signature);
+        self::assertSame(1, $dsig->verify($key));
+
+        $p12 = [];
+        self::assertTrue(openssl_pkcs12_read((string) file_get_contents($this->certificatePath), $p12, 'test'));
+        $embedded = $key->getX509Certificate();
+        self::assertNotNull($embedded);
+        self::assertSame(openssl_x509_fingerprint($p12['cert'], 'sha256'), openssl_x509_fingerprint($embedded, 'sha256'));
+    }
+
+    public function testTamperedSignedRecordFailsReferenceValidation(): void
+    {
+        $signedXml = str_replace('FAC-2026-001', 'FAC-2026-002', $this->fixtureSigner()->sign(self::REFERENCE_RECORD_XML));
+
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($signedXml));
+        $dsig = new XMLSecurityDSig();
+        self::assertNotNull($dsig->locateSignature($document));
+        $dsig->canonicalizeSignedInfo();
+
+        // The record content changed, so the SHA-256 digest of the reference no longer matches its DigestValue.
+        // Control: the same computation matches the DigestValue of the untouched signed record.
+        $untampered = $this->load($this->fixtureSigner()->sign(self::REFERENCE_RECORD_XML));
+        self::assertSame($this->attribute($this->dsigXPath($untampered), '//ds:Reference/ds:DigestValue'), $this->envelopedDigest($untampered));
+        self::assertNotSame($this->attribute($this->dsigXPath($document), '//ds:Reference/ds:DigestValue'), $this->envelopedDigest($document));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Reference validation failed');
+        $dsig->validateReference();
+    }
+
+    /**
+     * RSA PKCS#1 v1.5 signatures are deterministic: the same record and key give the same bytes. The reference file
+     * was produced with robrichards/xmlseclibs 4.0.2 and 5.0.3 produces the same output, so a library upgrade that
+     * changes canonicalization, digest, signature or KeyInfo output fails here.
+     */
+    public function testSignatureIsByteIdenticalToTheReferenceSignature(): void
+    {
+        self::assertSame(
+            file_get_contents(dirname(__DIR__, 2) . '/Fixtures/signed/registro-alta-signed.xml'),
+            $this->fixtureSigner()->sign(self::REFERENCE_RECORD_XML),
+        );
+    }
+
     public function testCertificateProviderIsAskedForTheIssuerOfTheRecord(): void
     {
         $provider = $this->createMock(CertificateProviderInterface::class);
@@ -165,6 +240,62 @@ final class XadesBillingRecordSignerTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Unable to load billing record XML');
         $signer->sign('not-xml');
+    }
+
+    private function fixtureSigner(): XadesBillingRecordSigner
+    {
+        return new XadesBillingRecordSigner(new CertificateLoader(), $this->certificatePath, 'test');
+    }
+
+    private function attribute(DOMXPath $xpath, string $expression): ?string
+    {
+        $nodes = $xpath->query($expression);
+        self::assertNotFalse($nodes);
+
+        return $nodes->item(0)?->nodeValue;
+    }
+
+    private function load(string $xml): DOMDocument
+    {
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($xml));
+
+        return $document;
+    }
+
+    private function dsigXPath(DOMDocument $document): DOMXPath
+    {
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('ds', XMLSecurityDSig::XMLDSIGNS);
+
+        return $xpath;
+    }
+
+    /**
+     * SHA-256 (base64) of the record without its Signature, exclusive C14N: what the reference DigestValue must be.
+     */
+    private function envelopedDigest(DOMDocument $document): string
+    {
+        $copy      = $this->load((string) $document->saveXML());
+        $signature = $this->dsigXPath($copy)->query('/*/ds:Signature');
+        self::assertNotFalse($signature);
+        $node = $signature->item(0);
+        self::assertInstanceOf(DOMElement::class, $node);
+        $node->parentNode?->removeChild($node);
+        $root = $copy->documentElement;
+        self::assertNotNull($root);
+        $canonical = $root->C14N(true, false);
+        self::assertNotFalse($canonical);
+
+        return base64_encode(hash('sha256', $canonical, true));
+    }
+
+    private function nodeCount(DOMXPath $xpath, string $expression): int
+    {
+        $nodes = $xpath->query($expression);
+        self::assertNotFalse($nodes);
+
+        return $nodes->length;
     }
 
     public function testSignThrowsWhenXmlIsEmptyDocument(): void

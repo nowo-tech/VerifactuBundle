@@ -159,6 +159,18 @@ jobs:
           # Full update so lock pins (e.g. endroid/qr-code, doctrine-bundle) can resolve per PHP/Symfony matrix.
           composer update --with-all-dependencies --no-interaction --prefer-dist --no-progress
         if: env.HEAVY == 'true'
+
+      # composer.json config.audit.ignore accepts GHSA-c6f7-963g-57x7 for the PHP 8.2 lock only (xmlseclibs 5 needs
+      # PHP 8.3). On PHP 8.3+ the fixed release must be installed, so the ignore never hides a vulnerable 4.x there.
+      - name: robrichards/xmlseclibs >= 5.0.3 on PHP 8.3+ (GHSA-c6f7-963g-57x7)
+        if: env.HEAVY == 'true' && matrix.php != '8.2'
+        run: |
+          composer show robrichards/xmlseclibs --format=json | php -r '
+            $v = ltrim((string) (json_decode(stream_get_contents(STDIN), true)["versions"][0] ?? ""), "v");
+            echo "robrichards/xmlseclibs {$v}\n";
+            if (!version_compare($v, "5.0.3", ">=")) { echo "::error::robrichards/xmlseclibs {$v} is affected by GHSA-c6f7-963g-57x7; PHP 8.3+ must install 5.0.3 or later\n"; exit(1); }
+          '
+
       - name: Composer audit (Critical/High)
         run: composer audit --locked
         if: env.HEAVY == 'true'
