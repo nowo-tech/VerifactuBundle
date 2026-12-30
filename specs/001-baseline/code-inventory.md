@@ -2,9 +2,9 @@
 
 **Baseline spec**: [`spec.md`](spec.md)  
 **Package**: `nowo-tech/verifactu-bundle`  
-**Last audited**: 2026-11-30 (139/139; 1.11.0 adds 14 files: issuer registry, certificate holder check, chain administration, retryable marker, recipient redaction)
+**Last audited**: 2026-12-30 (141/141: adds `Model/CodeNormalizer.php` and `Validator/TaxAmountCalculator.php`); 2026-11-30 (139/139; 1.11.0 adds 14 files: issuer registry, certificate holder check, chain administration, retryable marker, recipient redaction)
 
-Every production artifact under `src/` is mapped below (139/139; audit: `git ls-files src | wc -l`).
+Every production artifact under `src/` is mapped below (141/141; audit: `git ls-files src | wc -l`).
 
 ## Bundle & DI
 
@@ -45,6 +45,7 @@ Every production artifact under `src/` is mapped below (139/139; audit: `git ls-
 | `Model/AeatRecordResponse.php` | One RespuestaLinea of an AEAT response | FR-BATCH-001 |
 | `Model/BatchSubmissionResult.php` | Result of one `submitPending()` call (idle, in flight, paused…) | FR-BATCH-001 |
 | `Model/ChainVerificationResult.php` | Outcome of `ChainVerifier::verify()` | FR-VERIFY-001 |
+| `Model/CodeNormalizer.php` | One normalisation (trim, upper-case) of TipoFactura and TipoRectificativa for validator, XML and hash chain | FR-XML-003 |
 | `Clock/GenerationTimestamp.php` | Record dates in Europe/Madrid whatever the server time zone | FR-HASH-001, FR-XML-001 |
 
 ## Integration (Nowo ERP)
@@ -66,6 +67,7 @@ Every production artifact under `src/` is mapped below (139/139; audit: `git ls-
 | Source file | Spec section | Requirement IDs |
 | --- | --- | --- |
 | `Validator/AeatBusinessRulesValidator.php` | Business rules | FR-VAL-001 |
+| `Validator/TaxAmountCalculator.php` | Exact tax arithmetic in integer cents (1.12) | FR-VAL-003 |
 | `Validator/SpanishTaxIdValidator.php` | NIF/NIE/CIF | FR-VAL-002 |
 | `Validator/XsdValidator.php` | AEAT XSD | FR-XSD-001, FR-XSD-002 |
 
@@ -250,10 +252,10 @@ Every production artifact under `src/` is mapped below (139/139; audit: `git ls-
 | Category | Files | Mapped |
 | --- | ---: | ---: |
 | Bundle & DI | 5 | 5 |
-| Models | 26 | 26 |
+| Models | 27 | 27 |
 | Integration (Nowo ERP) | 2 | 2 |
 | Generators | 2 | 2 |
-| Validators | 3 | 3 |
+| Validators | 4 | 4 |
 | QR | 2 | 2 |
 | AEAT clients | 11 | 11 |
 | Signing & certificates | 8 | 8 |
@@ -269,4 +271,4 @@ Every production artifact under `src/` is mapped below (139/139; audit: `git ls-
 | Batch submission & flow control | 6 | 6 |
 | Messenger | 2 | 2 |
 | Exceptions | 7 | 7 |
-| **Total production sources** | **139** | **139** |
+| **Total production sources** | **141** | **141** |

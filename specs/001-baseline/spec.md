@@ -3,7 +3,7 @@
 **Feature Branch**: `001-baseline`  
 **Created**: 2026-07-09  
 **Status**: Active  
-**Last updated**: 2026-09-25
+**Last updated**: 2026-12-30
 
 **Related docs**: [`docs/SPEC-DRIVEN-DEVELOPMENT.md`](../../docs/SPEC-DRIVEN-DEVELOPMENT.md), [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md), [`docs/USAGE.md`](../../docs/USAGE.md), [`docs/SANDBOX.md`](../../docs/SANDBOX.md), [`docs/INTEGRATION-NOWO.md`](../../docs/INTEGRATION-NOWO.md), [`docs/FRANKENPHP-WORKER-AUDIT.md`](../../docs/FRANKENPHP-WORKER-AUDIT.md)  
 **Code inventory**: [`code-inventory.md`](code-inventory.md)
@@ -74,6 +74,7 @@ Symfony bundle for Spanish Veri*Factu (RD 1007/2023): SHA-256 hash chains, billi
 - **FR-HASH-001**: `HashChainGenerator` MUST build Alta and Anulación input strings per AEAT order.
 - **FR-HASH-002**: Hash MUST be uppercase SHA-256 hex (64 chars).
 - **FR-XML-001**: `BillingRecordXmlGenerator` MUST produce RegistroAlta/Anulacion XML with official field names.
+- **FR-XML-003**: `CodeNormalizer` MUST be the one place that trims and upper-cases TipoFactura and TipoRectificativa, so validator, XML generator and hash chain read a record the same way.
 - **FR-XSD-001**: `XsdValidator` MUST validate against bundled AEAT XSD schemas.
 - **FR-XSD-002**: `XsdValidator` MUST restore the previous `libxml_use_internal_errors()` value after every validation (worker-safe).
 
@@ -86,6 +87,7 @@ Symfony bundle for Spanish Veri*Factu (RD 1007/2023): SHA-256 hash chains, billi
 ### Validation & QR
 
 - **FR-VAL-001**: `AeatBusinessRulesValidator` MUST validate NIF, dates, amounts, invoice type.
+- **FR-VAL-003** (1.12): `TaxAmountCalculator` MUST compute `round_half_up(base × rate / 100, 2)` in integer cents, never through float, with the same result with and without bcmath; a value that is not an AEAT amount or percentage gives no result.
 - **FR-VAL-002**: `SpanishTaxIdValidator` MUST accept valid NIF/NIE/CIF formats.
 - **FR-QR-001**: `QrUrlBuilder` MUST build sandbox/production AEAT URLs.
 - **FR-QR-002**: `QrCodeGenerator` MUST produce PNG/data URI at configured size.
@@ -132,7 +134,7 @@ Symfony bundle for Spanish Veri*Factu (RD 1007/2023): SHA-256 hash chains, billi
 
 ## Success Criteria
 
-- **SC-001**: **116/116** artifacts mapped in [`code-inventory.md`](code-inventory.md).
+- **SC-001**: **141/141** artifacts mapped in [`code-inventory.md`](code-inventory.md).
 - **SC-002**: AEAT example hash test vector passes in PHPUnit.
 - **SC-003**: PHPUnit + PHPStan pass in CI; coverage target ~100% (minimum 80% enforced in CI).
 - **SC-004**: XSD validation passes for generated Alta and Anulación XML in tests.
