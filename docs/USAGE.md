@@ -18,6 +18,9 @@
 - [Console](#console)
 - [Events](#events)
 - [Using it from a DDD / hexagonal application](#using-it-from-a-ddd--hexagonal-application)
+  - [Keep the domain free of it](#keep-the-domain-free-of-it)
+  - [Ports you can replace](#ports-you-can-replace)
+  - [Known limitations](#known-limitations)
 - [Forms in Twig (REQ-TWIG-005)](#forms-in-twig-req-twig-005)
 
 ## Process a billing record
