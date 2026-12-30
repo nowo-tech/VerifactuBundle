@@ -127,7 +127,7 @@ final readonly class BillingSettingsIdentityProvider implements IssuerProviderIn
         $s = $this->settings->current();
 
         // producer name, producer NIF, software name, IdSistemaInformatico (≤ 2 chars), version, NumeroInstalacion
-        return new SoftwareIdentity($s->producerName(), $s->producerNif(), 'Beacon', 'SB', $s->appVersion(), '1');
+        return new SoftwareIdentity($s->producerName(), $s->producerNif(), 'My invoicing app', 'MA', $s->appVersion(), '1');
     }
 }
 ```
