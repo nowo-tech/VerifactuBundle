@@ -308,6 +308,46 @@ In FrankenPHP demos, keep:
 
 See [DEMO-FRANKENPHP.md](DEMO-FRANKENPHP.md#timeouts-aeat-soap--frankenphp) for the demo values (30 / 45 / 60).
 
+## Runtime settings (REQ-RUNTIME-004)
+
+**The issuer, the software identity, the AEAT environment and the certificate can come from your database**, through the
+provider ports of [Runtime issuer and software identity](#runtime-issuer-and-software-identity) and
+[Runtime AEAT environment and certificate](#runtime-aeat-environment-and-certificate), or per NIF with an
+[issuer registry](#several-issuers-111). Without a provider the configured value is used. The bundle asks the providers
+on every call.
+
+Every other setting is env-only. Many protect the integrity of the fiscal records: a stored value could change how a
+chain is built, checked or sent.
+
+| Key | Type | Default | Secret | Env-only | Why |
+| --- | --- | --- | --- | --- | --- |
+| `issuer.nif`, `.name` | string | `''` | no | no | `providers.issuer` (`IssuerProviderInterface`) or the registry |
+| `software.id`, `.name`, `.version`, `.manufacturer_nif`, `.manufacturer_name`, `.solo_verifactu` | string ×5 / bool | `01` / `NowoVerifactu` / `1.0.0` / `''` / `Nowo.tech` / `true` | no | no | `providers.software_identity` (`SoftwareIdentityProviderInterface`) |
+| `installation.number` | string | `001` | no | no | `providers.software_identity`, or the registry per NIF |
+| `aeat.environment` | enum | `sandbox` | no | no | `providers.aeat_environment` (`AeatEnvironmentProviderInterface`) or the registry; it selects between the fixed AEAT hosts |
+| `aeat.certificate_path` | string\|null | `null` | no | no | `providers.certificate` (`CertificateProviderInterface`), from encrypted storage |
+| `aeat.certificate_password` | string\|null | `null` | **yes** | no | `providers.certificate`, from encrypted storage |
+| `aeat.certificate_type` | enum | `personal` | no | yes | selects the AEAT host for a personal or a seal certificate |
+| `mode` | enum | `verifactu` | no | yes | compile-time wiring and fiscal integrity: signing and QR of every record |
+| `aeat_spec_version` | string | `1.0.0` | no | yes | reserved, no effect |
+| `providers.issuer`, `.software_identity`, `.aeat_environment`, `.certificate`, `.issuer_registry` | string\|null | `null` | no | yes | compile-time wiring: service ids |
+| `providers.issuer_enforced` | bool | `true` | no | yes | **security control**: refuses a record for another issuer than the provider's |
+| `chain_administration.access_checker` | string\|null | `null` (every call is denied) | no | yes | **security control** and compile-time wiring: service id |
+| `hash_chain.storage`, `.repository` | enum / string\|null | `memory` / `null` | no | yes | compile-time wiring: where the chain is kept |
+| `hash_chain.table_prefix` | string | `verifactu_` | no | yes | deprecated, no effect |
+| `record_store.storage`, `.service`, `.query` | enum / string\|null / string\|null | `none` / `null` / `null` | no | yes | compile-time wiring: where the records are kept |
+| `doctrine.mapping`, `.register_mapping`, `.table_prefix` | enum / bool / string | `attribute` / `true` / `''` | no | yes | compile-time wiring: database mapping |
+| `validation.strict`, `.amount_tolerance`, `.amount_tolerance_cap` | bool / string\|null / string (at most 10.00) | `false` / `null` (0.01 per line) / `10.00` | no | yes | fiscal integrity: which records are refused before they are chained |
+| `xml.default_regime_key` | enum\|null | `null` | no | yes | fiscal integrity: content of the records |
+| `submission.batch_size`, `.claim_timeout`, `.default_wait`, `.max_attempts`, `.pause_seconds` | int (1–1000) / int (≥ 30, s) / int (≥ 0, s) / int (≥ 1) / int (≥ 60, s) | `1000` / `300` / `60` / `5` / `3600` | no | yes | batch size, time limits and rate limits of the submission |
+| `submission.issuer_fault_codes`, `.record_fault_codes` | list of int (1000–9999) | the lists of `AeatFaultClassifier` | no | yes | fiscal integrity: which AEAT errors pause an issuer or fail a record; checked when the container is built |
+| `submission.flow_control_scope` | enum | `issuer` | no | yes | rate limit: who shares one AEAT wait |
+| `submission.flow_control`, `.flow_control_cache_pool`, `.duplicate_confirmation`, `.client` | string\|null / string / string\|null / string\|null | `null` / `cache.app` / `null` / `null` | no | yes | compile-time wiring: service ids |
+| `aeat.submission_client` | string\|null | `null` | no | yes | compile-time wiring: service id |
+| `aeat.timeout` | int (5–120, s) | `30` | no | yes | time limit of a request |
+| `aeat.validate_xsd`, `.sign_xades` | bool | `true` / `false` | no | yes | fiscal integrity: whether records are checked and signed |
+| `qr.size_mm`, `.legend` | int (30–40, mm) / enum | `35` / `verifactu` | no | yes | content of the QR code that goes on the invoice |
+
 ## Translations
 
 Validation messages use the `NowoVerifactuBundle` translation domain under `src/Resources/translations/`.
